@@ -1,15 +1,19 @@
-"""Skill cleaning and canonicalisation (PLAN section 6). Pure Python, no LLM call.
+"""Skill cleaning, matching and canonicalisation (PLAN section 6). Pure Python, no LLM call.
 
-Per-posting extraction (an LLM) gives raw skill strings. Here they are checked against the posting
-text (a skill the text does not contain is dropped), mapped to canonical names with the alias table
-in config.py then rapidfuzz, and counted ONCE per posting (a set of posting ids per skill).
+Two sources of skills per posting, united and counted ONCE per posting:
+1. the language model's extraction (guarded: a skill the text does not contain is dropped), and
+2. a deterministic matcher: a catalogue of ~150 common skills with aliases, word-boundary regexes,
+   run on title + excerpt. It guarantees the common tools are never missed.
+Names are canonicalised with the alias table, then rapidfuzz (>= 92) for near spellings.
 """
 import re
 
 from rapidfuzz import fuzz, process
 
 from scout import config
+from scout.processing.relevance import is_relevant_title
 from scout.schemas import Posting, PostingExtraction
+from scout.skill_catalog import SKILL_CATALOG
 
 _KEEP = re.compile(r"[^a-z0-9+#./ ]+")
 
@@ -30,11 +34,50 @@ def mentioned_in(skill: str, text: str) -> bool:
     return bool(needle) and needle in _compact(text)
 
 
+# ---------------------------------------------------------------- the deterministic matcher
+
+# Words that make a bare 'Excel' a verb ("excel in a fast-paced environment"), not the tool.
+_NOT_A_VERB = r"(?!\s+(?:in|at|as|with|and\s+(?:grow|thrive|lead))\b)"
+
+
+def _alias_regex(alias: str, canonical: str) -> re.Pattern:
+    """Word-boundary pattern for one alias. '=' prefix = case-sensitive."""
+    case_sensitive = alias.startswith("=")
+    body = re.escape(alias.lstrip("="))
+    tail = _NOT_A_VERB if canonical == "Excel" else ""
+    # not glued to other letters/digits on either side ('Java' must not match 'JavaScript')
+    return re.compile(rf"(?<![A-Za-z0-9]){body}(?![A-Za-z0-9]){tail}", 0 if case_sensitive else re.IGNORECASE)
+
+
+# Canonical names that are ordinary words or single letters. They match only through their explicit
+# (usually case-sensitive) aliases, never as a bare lower-case word.
+_AMBIGUOUS_CANONICALS = {"Go", "R", "Excel", "Rust", "Scala", "SAS", "Git", "iOS", "Jest", "Bash", "Flask"}
+
+
+def _build_matchers() -> list[tuple[str, list[re.Pattern]]]:
+    out = []
+    for canonical, aliases in SKILL_CATALOG.items():
+        names = [canonical, *aliases]
+        patterns = [_alias_regex(a, canonical) for a in names if not (a == canonical and canonical in _AMBIGUOUS_CANONICALS)]
+        out.append((canonical, patterns))
+    return out
+
+
+_MATCHERS = _build_matchers()
+
+
+def match_skills(text: str) -> list[str]:
+    """Canonical names of every catalogue skill named in `text`, in catalogue order."""
+    return [canonical for canonical, patterns in _MATCHERS if any(p.search(text) for p in patterns)]
+
+
+# ---------------------------------------------------------------- canonicalising the LLM's strings
+
 class Canonicaliser:
     """alias table first, then fuzzy match (>= SKILL_FUZZY_THRESHOLD) against everything known so far."""
 
     def __init__(self) -> None:
-        self.by_key: dict[str, str] = {k: v for k, v in config.SKILL_ALIASES.items()}
+        self.by_key: dict[str, str] = dict(config.SKILL_ALIASES)
         for canonical in set(config.SKILL_ALIASES.values()):
             self.by_key.setdefault(skill_key(canonical), canonical)
 
@@ -57,13 +100,15 @@ class Canonicaliser:
 
 
 def clean_extractions(
-    returned: list[PostingExtraction], postings: list[Posting]
+    returned: list[PostingExtraction], postings: list[Posting], role: str | None = None,
+    exclusions: tuple[str, ...] | list[str] = (),
 ) -> tuple[list[PostingExtraction], list[str]]:
-    """Guard the LLM's output: only requested ids, one per id, only skills the text really contains."""
+    """Guard the LLM's output: only requested ids, one per id, only skills the text really contains, and
+    (given `role`) no rejection of a posting whose title matches the requested role itself."""
     by_id = {p.id: p for p in postings}
     out: dict[str, PostingExtraction] = {}
     notes: list[str] = []
-    unknown_ids = dropped_skills = 0
+    unknown_ids = dropped_skills = protected = 0
     for e in returned:
         post = by_id.get(e.posting_id)
         if post is None:
@@ -83,9 +128,16 @@ def clean_extractions(
                 continue
             seen.add(key)
             kept.append(raw.strip())
-        out[e.posting_id] = e.model_copy(update={"skills": kept[: config.MAX_SKILLS_PER_POSTING]})
+        update: dict = {"skills": kept[: config.MAX_SKILLS_PER_POSTING]}
+        if (config.PROTECT_ROLE_TITLE_MATCHES and role and not e.is_relevant
+                and is_relevant_title(post.title, role, (), exclusions)):
+            update["is_relevant"] = True      # the title says it is this role; the model's veto does not stand
+            protected += 1
+        out[e.posting_id] = e.model_copy(update=update)
     if unknown_ids:
         notes.append(f"Extraction returned {unknown_ids} entries for unknown posting ids; ignored")
+    if protected:
+        notes.append(f"{protected} postings the model rejected were kept because their titles match the requested role itself")
     if dropped_skills:
         notes.append(f"{dropped_skills} extracted skills were not found in the posting text and were dropped")
     missing = len(postings) - len(out)
@@ -94,17 +146,42 @@ def clean_extractions(
     return list(out.values()), notes
 
 
-def build_skill_counts(extractions: list[PostingExtraction], analysed_ids: set[str]) -> dict[str, list[str]]:
-    """canonical skill -> sorted posting ids. A set, so a skill counts once per posting.
-    Only postings relevant in BOTH filters count (title filter already applied; LLM verdict here)."""
+# ---------------------------------------------------------------- counting
+
+def build_skill_counts(
+    extractions: list[PostingExtraction], postings: list[Posting], analysed_ids: set[str]
+) -> dict[str, list[str]]:
+    """canonical skill -> sorted posting ids. LLM skills UNION matcher skills per posting, as sets, so a
+    skill counts once per posting. Only postings relevant in BOTH filters count."""
     canon = Canonicaliser()
+    llm_skills = {e.posting_id: e.skills for e in extractions}
     sets: dict[str, set[str]] = {}
-    for e in extractions:
-        if not e.is_relevant or e.posting_id not in analysed_ids:
+    for p in postings:
+        if p.id not in analysed_ids:
             continue
-        for raw in e.skills:
+        found = set(match_skills(f"{p.title} {p.description}"))
+        for raw in llm_skills.get(p.id, []):
             name = canon.canonical(raw)
             if name:
-                sets.setdefault(name, set()).add(e.posting_id)
+                found.add(name)
+        for name in found:
+            sets.setdefault(name, set()).add(p.id)
     ordered = sorted(sets.items(), key=lambda kv: (-len(kv[1]), kv[0].lower()))
     return {name: sorted(ids) for name, ids in ordered}
+
+
+def qualifying_skills(skill_counts: dict[str, list[str]], n_analysed: int) -> dict[str, list[str]]:
+    """Only skills that appear in >= LEAD_SKILL_MIN_POSTINGS postings AND >= LEAD_SKILL_MIN_SHARE of
+    the analysed postings. Anything less is a coincidence, not a trend."""
+    if not n_analysed:
+        return {}
+    return {name: ids for name, ids in skill_counts.items()
+            if len(ids) >= config.LEAD_SKILL_MIN_POSTINGS and len(ids) / n_analysed >= config.LEAD_SKILL_MIN_SHARE}
+
+
+def lead_skills(skill_counts: dict[str, list[str]], n_analysed: int) -> list[str]:
+    return list(qualifying_skills(skill_counts, n_analysed))[: config.MAX_LEAD_SKILLS]
+
+
+def postings_with_any_skill(skill_counts: dict[str, list[str]]) -> list[str]:
+    return sorted({pid for ids in skill_counts.values() for pid in ids})

@@ -48,7 +48,9 @@ def route_after_collect(state) -> "Literal['broaden', 'compute_stats'] | list[Se
     if not postings:
         return "compute_stats"
     role = state["request"].role
-    return [Send("extract_batch", {"batch": batch, "role": role}) for batch in chunked(postings, config.BATCH_SIZE)]
+    exclusions = list(state["plan"].exclusions) if state.get("plan") else []
+    return [Send("extract_batch", {"batch": batch, "role": role, "exclusions": exclusions})
+            for batch in chunked(postings, config.BATCH_SIZE)]
 
 
 def route_after_validate(state) -> Literal["write_brief", "render"]:
