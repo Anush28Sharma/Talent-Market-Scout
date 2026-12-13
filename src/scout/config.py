@@ -3,6 +3,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from scout.skill_catalog import SKILL_CATALOG
+
 # Load .env from the project root (not from the caller's folder, which is what a bare
 # load_dotenv() searches). Values are never printed. Existing environment variables win.
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -20,14 +22,13 @@ ADZUNA_MAX_RESULTS = ADZUNA_PAGE_SIZE * ADZUNA_MAX_PAGES
 ADZUNA_CACHE_TTL_SECONDS = 24 * 60 * 60
 ADZUNA_HTTP_TIMEOUT_SECONDS = 10.0
 ADZUNA_RETRY_ATTEMPTS = 3      # waits of 1 s, 2 s between attempts
-ADZUNA_DEFAULT_MAX_CALLS_PER_RUN = 12
+ADZUNA_DEFAULT_MAX_CALLS_PER_RUN = 20   # fetching 150-250 postings takes 3-5 calls per query
 
 # LLMs: free tiers only. Everything goes through init_chat_model("provider:model"), so changing
 # a model or provider is a change here. Each model has its own free quota; on 429 or any other
 # error the chain moves straight to the next one. Models whose API key is not set are skipped.
 MODEL_CHAIN = [
     "google_genai:gemini-3.5-flash-lite",
-    "google_genai:gemini-3.7-flash",
     "google_genai:gemini-3.6-flash",
     "groq:openai/gpt-oss-120b",
 ]
@@ -146,31 +147,10 @@ STAFFING_KEYWORDS = ("consult", "staffing", "recruit", "solutions pvt", "manpowe
 TOP_EMPLOYERS_SHOWN = 5
 
 # ---------------------------------------------------------------- skills (alias table + rapidfuzz, no LLM)
-# Lowercase alias -> canonical display name. Extend freely; unknown skills are kept as written.
+# Lowercase alias -> canonical display name, derived from skill_catalog.SKILL_CATALOG (one source of truth).
 SKILL_ALIASES = {
-    "postgres": "PostgreSQL", "postgresql": "PostgreSQL", "psql": "PostgreSQL", "postgre sql": "PostgreSQL",
-    "js": "JavaScript", "javascript": "JavaScript", "ecmascript": "JavaScript",
-    "ts": "TypeScript", "typescript": "TypeScript",
-    "ms excel": "Excel", "microsoft excel": "Excel", "excel": "Excel", "advanced excel": "Excel",
-    "powerbi": "Power BI", "power bi": "Power BI", "microsoft power bi": "Power BI", "ms power bi": "Power BI",
-    "gcp": "Google Cloud", "google cloud platform": "Google Cloud", "google cloud": "Google Cloud",
-    "aws": "AWS", "amazon web services": "AWS",
-    "azure": "Azure", "microsoft azure": "Azure",
-    "sql server": "SQL Server", "mssql": "SQL Server", "ms sql": "SQL Server", "microsoft sql server": "SQL Server",
-    "mysql": "MySQL", "my sql": "MySQL",
-    "python": "Python", "python3": "Python", "py": "Python",
-    "node": "Node.js", "nodejs": "Node.js", "node.js": "Node.js",
-    "react": "React", "reactjs": "React", "react.js": "React",
-    "k8s": "Kubernetes", "kubernetes": "Kubernetes",
-    "ml": "Machine Learning", "machine learning": "Machine Learning",
-    "nlp": "NLP", "natural language processing": "NLP",
-    "gsheets": "Google Sheets", "google sheets": "Google Sheets",
-    "tableau": "Tableau", "looker": "Looker", "looker studio": "Looker Studio", "data studio": "Looker Studio",
-    "pyspark": "Apache Spark", "spark": "Apache Spark", "apache spark": "Apache Spark",
-    "bigquery": "BigQuery", "big query": "BigQuery", "snowflake": "Snowflake", "dbt": "dbt",
-    "golang": "Go", "go lang": "Go", "ci/cd": "CI/CD", "cicd": "CI/CD",
-    "rest api": "REST APIs", "rest apis": "REST APIs", "restful api": "REST APIs", "restful apis": "REST APIs",
-    "sql": "SQL", "etl": "ETL", "vba": "VBA", "sas": "SAS",
+    alias.lstrip("=").lower(): canonical
+    for canonical, aliases in SKILL_CATALOG.items() for alias in (canonical, *aliases)
 }
 SKILL_MIN_FUZZY_LEN = 5          # shorter names are only merged by the alias table (too easy to mismatch)
 MAX_SKILLS_PER_POSTING = 15
@@ -183,3 +163,24 @@ BRIEF_PRIMARY_ATTEMPTS = 2       # tries on the main model, errors fed back each
 BRIEF_FALLBACK_ATTEMPTS = 1      # then one try on the next model in the chain, then the template
 SUMMARY_MIN_SENTENCES = 2
 SUMMARY_MAX_SENTENCES = 3
+
+# ---------------------------------------------------------------- skills: what counts as "in demand"
+LEAD_SKILL_MIN_POSTINGS = 3      # a skill must appear in at least this many analysed postings...
+LEAD_SKILL_MIN_SHARE = 0.10      # ...and in at least this share of them, else it is not a trend
+
+# ---------------------------------------------------------------- employer concentration / spread
+CONCENTRATION_THRESHOLD = 0.25   # one employer with this share of analysed postings gets an insight + caveat
+CONCENTRATION_MIN_POSTINGS = 10  # ...but only in a sample this big,
+CONCENTRATION_MIN_TOP = 3        # ...and only if that employer posted at least this many
+SPREAD_RATIO = 0.8               # distinct employers / postings at or above this = "spread across many employers"
+SPREAD_MIN_POSTINGS = 10
+
+# ---------------------------------------------------------------- relevance
+# The model's relevance check may reject a posting that matched through a title VARIANT (e.g. a Business
+# Analyst for a Data Analyst search), but never one whose title matches the requested role itself.
+# Found on a live run: it rejected 'Data Operation Analyst' and 'Senior Analyst, Data Automation'.
+PROTECT_ROLE_TITLE_MATCHES = True
+
+# ---------------------------------------------------------------- fetch volume
+PLAN_TARGET_DEFAULT = 150        # postings to fetch per query set (the plan's target)
+PLAN_TARGET_MIN = 100            # plan_search may never ask for less

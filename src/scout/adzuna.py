@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import time
 from collections import Counter
@@ -190,11 +189,12 @@ def search(
     where: str,
     country: str,
     max_days_old: int = 30,
-    max_results: int = 100,
+    max_results: int = config.PLAN_TARGET_DEFAULT,
     what_exclude: str | None = None,
     distance: int | None = None,
 ) -> SearchResult:
-    """Paginate (50 per page) up to max_results (cap 250), stopping early once Adzuna's total count is reached. Raises AdzunaError if page 1 fails;
+    """Paginate (50 per page). If Adzuna has <= 250 matches in total, fetch ALL of them; otherwise fetch
+    up to max_results (cap 250). Stops early at the total count or a short page. Raises AdzunaError if page 1 fails;
     if a later page fails, returns what was fetched with `error` set."""
     country = country.strip().lower()
     if country not in config.SUPPORTED_COUNTRIES:
@@ -203,11 +203,11 @@ def search(
         raise AdzunaError("bad_request", "'what' is empty")
 
     max_results = max(1, min(int(max_results), config.ADZUNA_MAX_RESULTS))
-    n_pages = math.ceil(max_results / config.ADZUNA_PAGE_SIZE)
     params = build_params(what, where, max_days_old, what_exclude, distance)
 
     out = SearchResult()
-    for page in range(1, n_pages + 1):
+    limit = max_results
+    for page in range(1, config.ADZUNA_MAX_PAGES + 1):
         try:
             data, cached = fetch_page(country, page, params)
         except AdzunaError as e:
@@ -220,11 +220,13 @@ def search(
         out.count = int(data.get("count") or out.count)
         out.pages_fetched += 1
         out.pages_from_cache += int(cached)
+        if page == 1 and 0 < out.count <= config.ADZUNA_MAX_RESULTS:
+            limit = out.count            # Adzuna has few enough matches to fetch every one of them
         if len(rows) < config.ADZUNA_PAGE_SIZE:
             break  # last page
-        if out.count and len(out.results) >= out.count:
-            break  # everything Adzuna has for this query
-    out.results = out.results[:max_results]
+        if len(out.results) >= limit or (out.count and len(out.results) >= out.count):
+            break  # wanted amount reached, or everything Adzuna has for this query
+    out.results = out.results[:limit]
     return out
 
 
@@ -269,14 +271,15 @@ def search_jobs(
     where: str,
     country: str,
     max_days_old: int = 30,
-    max_results: int = 100,
+    max_results: int = config.PLAN_TARGET_DEFAULT,
     what_exclude: str | None = None,
 ):
     """Search live job postings on Adzuna.
 
     what: job title keywords, e.g. "data analyst". where: city or region, e.g. "Bangalore".
     country: 2-letter Adzuna code (in, us, gb...). max_days_old: posting age limit in days.
-    max_results: up to 250; fetched 50 per page. what_exclude: words to exclude from matches.
+    max_results: how many to fetch, use the plan's target (cap 250). If Adzuna has 250 or fewer matches
+    in total, all of them are fetched. what_exclude: words to exclude from matches.
     Returns a short summary; the full postings are kept by the system, not shown to you.
     """
     query = {"what": what, "where": where, "country": country,
