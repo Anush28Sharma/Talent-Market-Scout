@@ -25,11 +25,13 @@ graph TD;
 	validate_brief(validate_brief)
 	render(render)
 	save_prefs(save_prefs)
+	market_not_covered(market_not_covered)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> load_prefs;
 	apply_answers --> assess_clarity;
 	ask_user --> apply_answers;
 	assess_clarity -.-> ask_user;
+	assess_clarity -.-> market_not_covered;
 	assess_clarity -.-> plan_search;
 	broaden --> search_agent;
 	collect -.-> broaden;
@@ -42,6 +44,7 @@ graph TD;
 	extract_batch --> merge_skills;
 	intake --> assess_clarity;
 	load_prefs --> intake;
+	market_not_covered --> render;
 	merge_skills --> compute_stats;
 	plan_search -.-> review_plan;
 	plan_search -.-> search_agent;

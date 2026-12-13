@@ -7,11 +7,19 @@ from langgraph.types import Send
 from scout import config
 
 
-def route_after_clarity(state) -> Literal["ask_user", "plan_search"]:
+def unsupported_market(state) -> bool:
+    request = state.get("request")
+    code = ((request.country_code if request else "") or "").strip().lower()
+    return bool(code) and code not in config.SUPPORTED_COUNTRIES
+
+
+def route_after_clarity(state) -> Literal["ask_user", "plan_search", "market_not_covered"]:
     if state["clarity"].is_clear:
         return "plan_search"
     if state.get("clarify_rounds", 0) >= config.MAX_CLARIFY_ROUNDS:
-        return "plan_search"  # assess_clarity already applied defaults and logged assumptions
+        # Out of questions. An unsupported market ends here with an explicit brief; anything else carries on
+        # with the defaults assess_clarity already applied and logged.
+        return "market_not_covered" if unsupported_market(state) else "plan_search"
     return "ask_user"
 
 
@@ -43,7 +51,9 @@ def route_after_collect(state) -> "Literal['broaden', 'compute_stats'] | list[Se
     """Too few postings -> broaden (while retries remain). None at all -> straight to stats (a Send
     with an empty list would stall the graph). Otherwise fan out one extract_batch per BATCH_SIZE postings."""
     postings = state.get("postings", [])
-    if len(postings) < config.MIN_RELEVANT_POSTINGS and state.get("search_round", 0) < config.MAX_BROADEN_RETRIES:
+    rejected = any((r.error or "").startswith(("auth", "budget")) for r in state.get("searches_run", []))
+    if (len(postings) < config.MIN_RELEVANT_POSTINGS and state.get("search_round", 0) < config.MAX_BROADEN_RETRIES
+            and not rejected):   # bad credentials or an empty call budget: another query cannot succeed
         return "broaden"
     if not postings:
         return "compute_stats"

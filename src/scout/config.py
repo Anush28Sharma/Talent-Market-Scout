@@ -14,6 +14,37 @@ SUPPORTED_COUNTRIES = frozenset(
     "gb us at au be br ca ch de es fr in it mx nl nz pl sg za".split()
 )
 
+COUNTRY_NAMES = {
+    "gb": "United Kingdom", "us": "United States", "at": "Austria", "au": "Australia", "be": "Belgium", "br": "Brazil",
+    "ca": "Canada", "ch": "Switzerland", "de": "Germany", "es": "Spain", "fr": "France", "in": "India", "it": "Italy",
+    "mx": "Mexico", "nl": "Netherlands", "nz": "New Zealand", "pl": "Poland", "sg": "Singapore", "za": "South Africa",
+    # common markets Adzuna does not cover, so a request for one can be named properly
+    "ae": "the United Arab Emirates", "ng": "Nigeria", "sa": "Saudi Arabia", "jp": "Japan", "cn": "China", "ke": "Kenya",
+    "pk": "Pakistan", "bd": "Bangladesh", "ph": "the Philippines", "id": "Indonesia", "my": "Malaysia", "th": "Thailand",
+    "vn": "Vietnam", "eg": "Egypt", "tr": "Turkey", "ru": "Russia", "kr": "South Korea", "il": "Israel", "qa": "Qatar",
+}
+# Cities and countries (lower-case) outside Adzuna's coverage, used when the model leaves the country blank.
+KNOWN_UNSUPPORTED_PLACES = {
+    "dubai": "ae", "abu dhabi": "ae", "sharjah": "ae", "uae": "ae", "united arab emirates": "ae",
+    "lagos": "ng", "abuja": "ng", "nigeria": "ng", "riyadh": "sa", "jeddah": "sa", "saudi arabia": "sa",
+    "tokyo": "jp", "osaka": "jp", "japan": "jp", "beijing": "cn", "shanghai": "cn", "china": "cn",
+    "nairobi": "ke", "kenya": "ke", "karachi": "pk", "lahore": "pk", "islamabad": "pk", "pakistan": "pk",
+    "dhaka": "bd", "bangladesh": "bd", "manila": "ph", "philippines": "ph", "jakarta": "id", "indonesia": "id",
+    "kuala lumpur": "my", "malaysia": "my", "bangkok": "th", "thailand": "th", "hanoi": "vn", "ho chi minh city": "vn",
+    "vietnam": "vn", "cairo": "eg", "egypt": "eg", "istanbul": "tr", "turkey": "tr", "moscow": "ru", "russia": "ru",
+    "seoul": "kr", "south korea": "kr", "tel aviv": "il", "israel": "il", "doha": "qa", "qatar": "qa",
+}
+
+
+def country_name(code: str) -> str:
+    return COUNTRY_NAMES.get((code or "").lower(), (code or "").upper())
+
+
+def supported_markets_text() -> str:
+    """'Australia (au), Austria (at), ...' for the 19 supported markets, alphabetical by name."""
+    return ", ".join(f"{COUNTRY_NAMES[c]} ({c})" for c in sorted(SUPPORTED_COUNTRIES, key=lambda c: COUNTRY_NAMES[c]))
+
+
 ADZUNA_BASE_URL = "https://api.adzuna.com/v1/api/jobs"
 ADZUNA_PAGE_SIZE = 50          # results per page requested from the API
 ADZUNA_MAX_PAGES = 5           # one tool call returns at most 250 postings

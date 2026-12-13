@@ -210,6 +210,9 @@ def template_draft(facts: list[Fact], request: ParsedRequest, outlook, skill_cou
             dimension="compensation", fact_ids=ref("pay_min_annual", "pay_max_annual"),
             statement=f"Stated pay ranges from {{{f['pay_min_annual']}}} to {{{f['pay_max_annual']}}}, but very few "
                       "postings state pay."))
+    elif share_pay and value.get("pay_disclosure_share") == 0:
+        insights.append(InsightDraft(dimension="compensation", fact_ids=[p1, share_pay[0]],
+                                     statement=f"None of the {{{p1}}} analysed postings state pay ({{{share_pay[0]}}} disclose it)."))
     elif share_pay:
         insights.append(InsightDraft(dimension="compensation", fact_ids=share_pay,
                                      statement=f"Pay is rarely stated: only {{{share_pay[0]}}} of postings include it."))
@@ -234,6 +237,8 @@ def template_draft(facts: list[Fact], request: ParsedRequest, outlook, skill_cou
           + (f" out of {{{market[0]}}} total matches." if market else "."))
     if "pay_median_annual" in f:
         s2 = f"Stated pay centres on {{{f['pay_median_annual']}}} a year, though only {{{share_pay[0]}}} of postings state it."
+    elif share_pay and value.get("pay_disclosure_share") == 0:
+        s2 = f"None of the postings states pay."
     elif share_pay:
         s2 = f"Pay is rarely stated: only {{{share_pay[0]}}} of postings include it."
     else:
@@ -302,6 +307,8 @@ def _data_caveats(state, source_note: str | None) -> list[str]:
     if s.n_dropped_title or s.n_dropped_llm:
         notes.append(f"Relevance filtering removed {s.n_dropped_title} postings by title and {s.n_dropped_llm} more in the "
                      "model's relevance check; the most common dropped titles are listed in the run notes.")
+    if any(e.split(": ", 1)[-1].startswith("auth") for e in state.get("api_errors", [])):
+        notes.append("Adzuna rejected the API credentials (HTTP 401/403), so nothing was fetched: check ADZUNA_APP_ID and ADZUNA_APP_KEY.")
     if s.n_analysed == 0:
         notes.append("No relevant postings were found, so no statistics are available.")
     elif s.n_analysed < config.CONF_HIGH_N:

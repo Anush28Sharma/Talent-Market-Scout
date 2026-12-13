@@ -207,14 +207,15 @@ def test_only_non_vague_answers_reach_the_merge(fake):
     assert "Which city?" in merge_prompt and "Which role?" not in merge_prompt
 
 
-def test_unsupported_country_skips_llm_judgement_and_logs_assumption(fake):
+def test_unsupported_country_skips_llm_judgement_and_ends_with_a_not_covered_brief(fake):
     fake.script(ParsedRequest, ParsedRequest(role="Nurse", location="Dubai", country_code="ae"))
     fake.script(ClarityAssessment, ClarityAssessment(is_clear=True))  # must not be consulted
     questions = []
     state = run(build_graph(), "Nurse, Dubai", ask=lambda _: "idk", out=questions.append)
     assert fake.calls[ClarityAssessment] == []
-    assert any("supported market" in q for q in questions)
-    assert any("not supported by Adzuna" in a for a in state["assumptions"])
+    assert any(q.strip().startswith("Q1. We don't cover the United Arab Emirates; pick a supported market:") for q in questions)
+    assert state["brief"].hiring_outlook.rating == "Not assessed" and state["market_covered"] is False
+    assert any("not covered by Adzuna" in a for a in state["assumptions"])
 
 
 def test_llm_outage_degrades_to_rules_instead_of_crashing(fake):

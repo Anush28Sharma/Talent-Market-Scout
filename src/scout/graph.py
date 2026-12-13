@@ -11,6 +11,7 @@ from scout.nodes.clarify import apply_answers, ask_user, assess_clarity
 from scout.nodes.intake import intake
 from scout.nodes.memory import load_prefs, save_prefs
 from scout.nodes.plan import plan_search, review_plan
+from scout.nodes.unsupported import market_not_covered
 from scout.nodes.search import broaden, collect, count_tool_calls, search_agent, tools
 from scout.routers import (
     route_after_agent, route_after_clarity, route_after_collect, route_after_plan, route_after_tools,
@@ -26,7 +27,7 @@ def default_checkpointer() -> InMemorySaver:
     return InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=models))
 
 
-def build_graph(checkpointer=None, store=None):
+def build_graph(checkpointer=None, store=None, *, for_studio: bool = False):
     g = StateGraph(AgentState)
     for name, fn in [
         ("load_prefs", load_prefs), ("intake", intake), ("assess_clarity", assess_clarity),
@@ -36,14 +37,15 @@ def build_graph(checkpointer=None, store=None):
         ("collect", collect), ("broaden", broaden), ("extract_batch", extract_batch), ("merge_skills", merge_skills),
         ("compute_stats", compute_stats), ("decide_outlook", decide_outlook),
         ("write_brief", write_brief), ("validate_brief", validate_brief), ("render", render_brief),
-        ("save_prefs", save_prefs),
+        ("save_prefs", save_prefs), ("market_not_covered", market_not_covered),
     ]:
         g.add_node(name, fn)
 
     g.add_edge(START, "load_prefs")
     g.add_edge("load_prefs", "intake")
     g.add_edge("intake", "assess_clarity")
-    g.add_conditional_edges("assess_clarity", route_after_clarity, ["ask_user", "plan_search"])
+    g.add_conditional_edges("assess_clarity", route_after_clarity, ["ask_user", "plan_search", "market_not_covered"])
+    g.add_edge("market_not_covered", "render")
     g.add_edge("ask_user", "apply_answers")
     g.add_edge("apply_answers", "assess_clarity")
 
@@ -65,4 +67,6 @@ def build_graph(checkpointer=None, store=None):
     g.add_conditional_edges("validate_brief", route_after_validate, ["write_brief", "render"])
     g.add_edge("render", "save_prefs")
     g.add_edge("save_prefs", END)
+    if for_studio:   # `langgraph dev` supplies its own checkpointer and store; compiling with ours is rejected
+        return g.compile()
     return g.compile(checkpointer=checkpointer or default_checkpointer(), store=store)

@@ -224,7 +224,7 @@ class Recommendations(BaseModel):
 
 
 class HiringOutlook(BaseModel):
-    rating: Literal["Favourable", "Competitive", "Hard to fill"]
+    rating: Literal["Favourable", "Competitive", "Hard to fill", "Not assessed"]   # "Not assessed": market not covered
     reason: str
     confidence: Confidence
 

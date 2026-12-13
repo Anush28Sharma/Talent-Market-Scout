@@ -332,3 +332,16 @@ def test_a_graph_failure_shows_a_friendly_message_not_a_traceback(app, monkeypat
     monkeypatch.setattr("scout.nodes.plan.llm.run", boom)
     submit(app, "Data Analyst, Bangalore")
     assert app.session_state.phase == "error" and "The run stopped" in html(app) and not app.exception
+
+
+def test_a_market_not_covered_run_shows_an_explicit_explanation_not_empty_tabs(app, fake):
+    """Demo mode cannot produce this (it only has recorded data), so inject a finished run from the real graph."""
+    fake.script(ParsedRequest, ParsedRequest(role="Nurse", location="Dubai", country_code="ae"))
+    state = cli.run(build_graph(), "Nurse, Dubai", auto_approve=True, ask=lambda p: "idk", out=lambda *_: None)
+    assert state["market_covered"] is False
+    app.session_state["phase"], app.session_state["result"], app.session_state["elapsed"], app.session_state["stage"] = "done", state, 1.0, 5
+    app.run()
+    assert not app.exception
+    page = html(app)
+    assert "Market not covered" in page and "the United Arab Emirates is not covered" in page and "India (in)" in page
+    assert len(app.tabs) == 0                                       # no empty Overview / Pay / Skills tabs for a market with no data

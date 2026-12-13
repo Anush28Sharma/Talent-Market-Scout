@@ -12,7 +12,7 @@ STAGES: list[tuple[str, set[str]]] = [
     ("Plan", {"plan_search", "review_plan"}),
     ("Search", {"search_agent", "tools", "count_tool_calls", "collect", "broaden"}),
     ("Analyse", {"extract_batch", "merge_skills", "compute_stats", "decide_outlook"}),
-    ("Brief", {"write_brief", "validate_brief", "render", "save_prefs"}),
+    ("Brief", {"write_brief", "validate_brief", "render", "save_prefs", "market_not_covered"}),
 ]
 STAGE_NAMES = [name for name, _ in STAGES]
 
@@ -60,6 +60,8 @@ def describe_update(node: str, update: dict | None) -> str | None:
         return "Computing pay and demand statistics"
     if node == "decide_outlook" and u.get("outlook"):
         return f"Hiring outlook: {u['outlook'].rating}"
+    if node == "market_not_covered":
+        return "This market is not covered: writing an explanatory brief instead of searching"
     if node == "write_brief":
         return "Writing the brief"
     if node == "validate_brief":

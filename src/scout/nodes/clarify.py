@@ -76,12 +76,11 @@ def rule_issues(req: ParsedRequest) -> list[RuleIssue]:
 
     code = (req.country_code or "").strip().lower()
     if code and code not in config.SUPPORTED_COUNTRIES:
-        supported = ", ".join(sorted(config.SUPPORTED_COUNTRIES))
+        name = config.country_name(code)
         issues.append(RuleIssue(
             "country_unsupported", f"country '{code}' is not supported by Adzuna",
-            f"Job data is not available for '{code}'. Which supported market should we use instead? "
-            f"({supported})",
-            assumption=f"Country '{code}' is not supported by Adzuna, so no postings can be fetched",
+            f"We don't cover {name}; pick a supported market: {config.supported_markets_text()}",
+            assumption=f"{name} is not covered by Adzuna, so no postings can be fetched",
         ))
     return issues
 
@@ -137,6 +136,8 @@ def assess_clarity(state):
     questions = [] if only_hard else list(llm_out.questions if llm_out else [])
     if issues and not questions:
         questions = rule_questions
+    if only_hard:   # an unsupported market makes every other question moot: ask about the market alone
+        questions = [i.question for i in issues if i.code == "country_unsupported"]
     questions = questions[:MAX_QUESTIONS] or ["Could you describe the role and the city you want to hire in?"]
     clarity = ClarityAssessment(
         is_clear=False,

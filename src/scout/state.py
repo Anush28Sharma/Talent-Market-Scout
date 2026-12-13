@@ -63,6 +63,8 @@ class AgentState(TypedDict, total=False):
 
     llm_models: dict                    # node -> model(s) that answered; copied into RunNotes.models
 
+    market_covered: bool                # False when the request ended in 'market not covered'
+
     # Output
     brief_draft: BriefDraft | None      # the LLM's latest draft (words and {F#} placeholders only)
     brief_attempts: int                 # LLM attempts at the draft so far

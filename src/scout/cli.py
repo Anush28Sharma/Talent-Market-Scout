@@ -20,6 +20,17 @@ from scout.outputs import write_run_outputs
 PREFS_DB = Path(__file__).resolve().parents[2] / ".cache" / "prefs.sqlite"   # gitignored
 
 
+def preflight(offline: bool) -> list[str]:
+    """Problems that would make a run pointless, found before any work starts. Empty list = go."""
+    problems = []
+    if not llm.available_models():
+        problems.append("No language-model API key is set. Add GOOGLE_API_KEY and/or GROQ_API_KEY to .env (both are free).")
+    if not offline and not (os.environ.get("ADZUNA_APP_ID") and os.environ.get("ADZUNA_APP_KEY")):
+        problems.append("Adzuna credentials are missing. Add ADZUNA_APP_ID and ADZUNA_APP_KEY to .env (free), "
+                        "or run with --offline to use only cached responses.")
+    return problems
+
+
 def print_timings(total_seconds: float, out=print) -> None:
     """LLM calls: one line each, then calls per model. Wall clock includes time spent typing."""
     out("\n--- LLM calls ---")
@@ -88,6 +99,11 @@ def main(argv=None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
     if args.offline:
         os.environ["ADZUNA_OFFLINE"] = "1"
+    problems = preflight(args.offline)
+    if problems:
+        for line in problems:
+            print(f"error: {line}", file=sys.stderr)
+        return 2
 
     # Preferences (currency, pay period) live in a SQLite store so they survive between CLI runs.
     PREFS_DB.parent.mkdir(parents=True, exist_ok=True)

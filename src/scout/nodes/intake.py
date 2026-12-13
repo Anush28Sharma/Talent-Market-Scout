@@ -24,6 +24,8 @@ def intake(state):
         updates["country_code"] = request.country_code.strip().lower()
     elif request.location and request.location.strip().lower() in config.COUNTRY_NAME_TO_CODE:
         updates["country_code"] = config.COUNTRY_NAME_TO_CODE[request.location.strip().lower()]
+    elif request.location and request.location.split(",")[0].strip().lower() in config.KNOWN_UNSUPPORTED_PLACES:
+        updates["country_code"] = config.KNOWN_UNSUPPORTED_PLACES[request.location.split(",")[0].strip().lower()]
     for field in ("currency", "pay_period"):
         if getattr(request, field) is None and prefs.get(field):
             updates[field] = prefs[field]

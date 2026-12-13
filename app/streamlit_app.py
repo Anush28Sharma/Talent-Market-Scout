@@ -235,6 +235,12 @@ def results(state):
         reset()
         st.rerun()
 
+    if state.get("market_covered") is False:
+        st.markdown(ui.notice("Market not covered. No search was run."), unsafe_allow_html=True)
+        st.markdown(ui.card("Summary", "", f'<div style="font-size:1.08rem;line-height:1.65">{brief.summary}</div>'), unsafe_allow_html=True)
+        st.markdown(ui.card("What you can do", "", f'<div style="line-height:1.7">{brief.recommendations.rationale}</div>'), unsafe_allow_html=True)
+        return
+
     tabs = st.tabs(["Overview", "Pay & demand", "Skills", "Evidence", "Run notes"])
 
     with tabs[0]:
