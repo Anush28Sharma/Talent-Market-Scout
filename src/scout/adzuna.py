@@ -17,14 +17,11 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from dotenv import load_dotenv
 from langchain_core.tools import tool
 from tenacity import Retrying, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from scout import config
 from scout.schemas import Posting
-
-load_dotenv()  # fills os.environ from .env if present; values are never printed or logged
 
 CACHE_DIR = Path(__file__).resolve().parents[2] / ".cache" / "adzuna"
 
