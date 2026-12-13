@@ -22,22 +22,28 @@ ADZUNA_HTTP_TIMEOUT_SECONDS = 10.0
 ADZUNA_RETRY_ATTEMPTS = 3      # waits of 1 s, 2 s between attempts
 ADZUNA_DEFAULT_MAX_CALLS_PER_RUN = 12
 
-# LLMs. Everything goes through init_chat_model("provider:model"), so switching provider is
-# a change to these two lines (e.g. "anthropic:claude-sonnet-5-5" / "anthropic:claude-haiku-5-5").
-# Names come from the installed langchain-google-genai package; confirm they exist for your key.
-# A stalled API request must fail fast (then retry, then fall back), never hang the run.
+# LLMs: free tiers only. Everything goes through init_chat_model("provider:model"), so changing
+# a model or provider is a change here. Each model has its own free quota; on 429 or any other
+# error the chain moves straight to the next one. Models whose API key is not set are skipped.
+MODEL_CHAIN = [
+    "google_genai:gemini-3.5-flash-lite",
+    "google_genai:gemini-3.7-flash",
+    "google_genai:gemini-3.6-flash",
+    "groq:openai/gpt-oss-120b",
+]
+# Tier argument kept so some nodes can get a stronger chain later; both are the same for now.
+TIER_CHAIN = {"cheap": MODEL_CHAIN, "main": MODEL_CHAIN}
+PROVIDER_KEY_ENV = {"google_genai": "GOOGLE_API_KEY", "groq": "GROQ_API_KEY"}
+# A stalled API request must fail fast and move to the next model, never hang the run.
 LLM_TIMEOUT_SECONDS = 20
-MAIN_MODEL = "google_genai:gemini-3.8-flash"
-# Cheap tier: intake, assess_clarity, apply_answers, extraction (fallback = MAIN_MODEL).
-# Main tier: plan_search, search_agent, write_brief (fallback = CHEAP_MODEL).
-CHEAP_MODEL = "google_genai:gemini-3.5-flash-lite"
+LLM_CACHE_PATH = Path(__file__).resolve().parents[2] / ".cache" / "llm.sqlite"  # used only if LLM_CACHE=1
 
 # Graph limits (PLAN section 2).
 MAX_CLARIFY_ROUNDS = 2
 MAX_BROADEN_RETRIES = 2
-MAX_TOOL_CALLS_PER_ROUND = 4
+MAX_TOOL_CALLS_PER_ROUND = 2  # fewer rounds = fewer LLM calls on the free tier
 MIN_RELEVANT_POSTINGS = 30
-BATCH_SIZE = 25
+BATCH_SIZE = 50  # postings per extract_batch call; fewer, bigger calls
 
 # Clarity rule checks (PLAN section 4). Matching is on lowercase text.
 SENIORITY_WORDS = frozenset({"senior", "junior", "lead", "principal", "staff", "sr", "jr", "entry", "level"})
@@ -78,3 +84,6 @@ VAGUE_ANSWERS = frozenset({
     "", "idk", "i dont know", "i don't know", "dont know", "don't know", "not sure", "unsure",
     "whatever", "any", "anything", "either", "no idea", "dunno", "skip", "n/a", "na", "?",
 })
+
+# Skill canonicalisation uses an alias table + rapidfuzz only (no LLM call): fewer calls per run.
+SKILL_FUZZY_THRESHOLD = 92
