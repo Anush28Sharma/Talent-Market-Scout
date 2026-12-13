@@ -24,6 +24,16 @@ def parse_created(value: str | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def employer_display_names(postings: list[Posting]) -> dict[str, str]:
+    """normalised employer key -> its most common original spelling ('ibm' -> 'IBM')."""
+    spellings: dict[str, Counter] = {}
+    for p in postings:
+        key = norm_company(p.company)
+        if key:
+            spellings.setdefault(key, Counter())[p.company.strip()] += 1
+    return {key: counts.most_common(1)[0][0] for key, counts in spellings.items()}
+
+
 def is_staffing(company: str) -> bool:
     name = norm(company)
     return any(k in name for k in config.STAFFING_KEYWORDS)

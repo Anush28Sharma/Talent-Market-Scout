@@ -10,7 +10,7 @@ from scout import config
 from scout.processing.confidence import confidence, employer_consistent, pay_consistent, skill_consistent
 from scout.processing.dedupe import norm_company
 from scout.processing.salary import PaySummary
-from scout.processing.stats import is_staffing, parse_created
+from scout.processing.stats import employer_display_names, is_staffing, parse_created
 from scout.schemas import Fact, MarketStats, Posting
 
 
@@ -83,8 +83,9 @@ def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, no
         r.add("distinct_employers", stats.distinct_employers, str(stats.distinct_employers), n, confidence(n), all_ids)
     if stats.top_employers:
         top = stats.top_employers[0]
+        shown_name = employer_display_names(analysed).get(top.name, top.name.title())
         top_ids = [p.id for p in analysed if norm_company(p.company) == top.name]
-        r.add("top_employer", top.name, f"{top.name.title()} ({plural(top.count, 'posting')})", n,
+        r.add("top_employer", shown_name, f"{shown_name} ({plural(top.count, 'posting')})", n,
               confidence(n, employer_consistent(top.count)), top_ids)
         in_top5 = {e.name for e in stats.top_employers}
         r.add("top5_employer_share", stats.top5_concentration, format_pct(stats.top5_concentration), n,

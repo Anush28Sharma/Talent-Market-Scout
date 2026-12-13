@@ -27,6 +27,6 @@ LangGraph + LangChain agent: hiring request → clarifying pause (if needed) →
 
 ## Commands
 - Run: `python -m scout "Data Analyst, Bangalore"` (`--auto-approve`, `--offline`)
-- UI: `streamlit run app/streamlit_app.py`
+- UI: `streamlit run app/streamlit_app.py` (opens in Demo mode: recorded data + scripted model, no keys or quota; switch to Live in the sidebar)
 - Tests: `pytest -q`
 - Graph studio: `langgraph dev`
