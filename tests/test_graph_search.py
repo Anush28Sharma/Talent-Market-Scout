@@ -49,7 +49,7 @@ def test_bangalore_runs_without_any_pause_and_counts_add_up(fake, offline_adzuna
     state, nodes, _ = go("Data Analyst, Bangalore", auto_approve=True, ask=never_ask)
 
     assert "ask_user" not in nodes and "review_plan" not in nodes
-    assert nodes.count("tools") == 3 and nodes.count("broaden") == 2 and nodes[-2:] == ["compute_stats", "write_brief"]
+    assert nodes.count("tools") == 3 and nodes.count("broaden") == 2 and nodes[-3:] == ["compute_stats", "decide_outlook", "write_brief"]
     s = state["stats"]
     assert (s.n_fetched, s.n_deduped, s.n_relevant) == (150, 47, 16)   # 3 identical pages collapse by dedupe
     assert s.market_count == 201 and s.pay_disclosed == 1 and s.pay_predicted_excluded == 0
@@ -160,7 +160,7 @@ def test_niche_role_broadens_twice_then_continues(fake, offline_adzuna):
     state, nodes, _ = go(auto_approve=True, ask=never_ask)
 
     assert nodes.count("broaden") == 2 and state["search_round"] == 2     # capped at MAX_BROADEN_RETRIES
-    assert nodes[-2:] == ["compute_stats", "write_brief"]                 # then carries on with what it has
+    assert nodes[-3:] == ["compute_stats", "decide_outlook", "write_brief"]                 # then carries on with what it has
     s = state["stats"]
     assert (s.n_fetched, s.n_deduped, s.n_relevant, s.market_count) == (9, 3, 1, 3)
     assert [p.title for p in state["postings"]] == ["Rust Engineer - SWF - OT"]

@@ -76,6 +76,9 @@ def main(argv=None) -> int:
     parser.add_argument("--auto-approve", action="store_true", help="skip the search-plan review pause")
     parser.add_argument("--offline", action="store_true", help="serve Adzuna only from the cache (no API calls)")
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # money like the rupee sign must not crash a cp1252 pipe
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     if args.offline:
         os.environ["ADZUNA_OFFLINE"] = "1"
     state = run(build_graph(), args.request, user_id=args.user_id, auto_approve=args.auto_approve)

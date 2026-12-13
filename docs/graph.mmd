@@ -18,6 +18,7 @@ graph TD;
 	collect(collect)
 	broaden(broaden)
 	compute_stats(compute_stats)
+	decide_outlook(decide_outlook)
 	write_brief(write_brief)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> load_prefs;
@@ -28,9 +29,10 @@ graph TD;
 	broaden --> search_agent;
 	collect -.-> broaden;
 	collect -.-> compute_stats;
-	compute_stats --> write_brief;
+	compute_stats --> decide_outlook;
 	count_tool_calls -.-> collect;
 	count_tool_calls -.-> search_agent;
+	decide_outlook --> write_brief;
 	intake --> assess_clarity;
 	load_prefs --> intake;
 	plan_search -.-> review_plan;

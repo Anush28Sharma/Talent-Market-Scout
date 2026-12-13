@@ -1,10 +1,10 @@
-"""Graph wiring: clarify loop -> plan -> (review) -> search loop -> collect/broaden -> stub stats and brief."""
+"""Graph wiring: clarify loop -> plan -> (review) -> search loop -> collect/broaden -> stats -> outlook -> stub brief."""
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 
 from scout import schemas
-from scout.nodes.analyse import compute_stats
+from scout.nodes.analyse import compute_stats, decide_outlook
 from scout.nodes.brief import write_brief
 from scout.nodes.clarify import apply_answers, ask_user, assess_clarity
 from scout.nodes.intake import intake
@@ -32,7 +32,8 @@ def build_graph(checkpointer=None, store=None):
         ("plan_search", plan_search), ("review_plan", review_plan),
         ("search_agent", search_agent), ("tools", tools), ("count_tool_calls", count_tool_calls),
         ("collect", collect), ("broaden", broaden),
-        ("compute_stats", compute_stats), ("write_brief", write_brief),
+        ("compute_stats", compute_stats), ("decide_outlook", decide_outlook),
+        ("write_brief", write_brief),
     ]:
         g.add_node(name, fn)
 
@@ -53,6 +54,7 @@ def build_graph(checkpointer=None, store=None):
     g.add_conditional_edges("collect", route_after_collect, ["broaden", "compute_stats"])
     g.add_edge("broaden", "search_agent")
 
-    g.add_edge("compute_stats", "write_brief")
+    g.add_edge("compute_stats", "decide_outlook")
+    g.add_edge("decide_outlook", "write_brief")
     g.add_edge("write_brief", END)
     return g.compile(checkpointer=checkpointer or default_checkpointer(), store=store)
