@@ -3,6 +3,7 @@ import argparse
 import sys
 import time
 import uuid
+from collections import Counter
 
 from langgraph.types import Command
 
@@ -11,12 +12,14 @@ from scout.graph import build_graph
 
 
 def print_timings(total_seconds: float, out=print) -> None:
-    """Per-call LLM timings. Total includes time spent waiting for the human to type."""
+    """LLM calls: one line each, then calls per model. Wall clock includes time spent typing."""
     out("\n--- LLM calls ---")
     for c in llm.CALLS:
-        out(f"  {c.node:<15} {c.tier:<5} {c.seconds:5.1f}s  {'ok' if c.ok else 'FAILED'}")
-    llm_total = sum(c.seconds for c in llm.CALLS)
-    out(f"  LLM total {llm_total:.1f}s over {len(llm.CALLS)} calls; wall clock {total_seconds:.1f}s")
+        out(f"  {c.node:<15} {c.model or '(all failed)':<22} {c.seconds:5.1f}s  {'ok' if c.ok else 'FAILED'}")
+    per_model = Counter(c.model or "(all failed)" for c in llm.CALLS)
+    out("  Calls per model: " + (", ".join(f"{m} x{n}" for m, n in per_model.most_common()) or "none"))
+    out(f"  Total: {len(llm.CALLS)} calls, LLM time {sum(c.seconds for c in llm.CALLS):.1f}s, "
+        f"wall clock {total_seconds:.1f}s")
 
 
 def run(graph, text: str, user_id: str = "default", ask=input, out=print, thread_id: str | None = None):

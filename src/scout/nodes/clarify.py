@@ -129,7 +129,10 @@ def assess_clarity(state):
 
     is_clear = not issues and (llm_out is None or llm_out.is_clear)
     if is_clear:
-        return {"clarity": ClarityAssessment(is_clear=True)}
+        out = {"clarity": ClarityAssessment(is_clear=True)}
+        if llm_note:  # the LLM failed but the rules found nothing wrong: still say so
+            out["assumptions"] = [llm_note]
+        return out
 
     questions = [] if only_hard else list(llm_out.questions if llm_out else [])
     if issues and not questions:

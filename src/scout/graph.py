@@ -3,7 +3,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 
-from scout import schemas
+from scout import llm, schemas
 from scout.nodes.clarify import apply_answers, ask_user, assess_clarity
 from scout.nodes.intake import intake
 from scout.nodes.memory import load_prefs
@@ -26,7 +26,7 @@ def done_clarify(state):
         print("Assumptions:")
         for a in state["assumptions"]:
             print(f"  - {a}")
-    return {}
+    return {"llm_models": llm.models_summary()}
 
 
 def build_graph(checkpointer=None, store=None):

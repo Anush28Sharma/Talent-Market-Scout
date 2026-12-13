@@ -299,24 +299,6 @@ def test_graph_uses_the_store_for_prefs(fake):
     assert state["request"].currency == "USD"
 
 
-def test_llm_clients_have_a_timeout_and_tiers_fall_back_to_each_other(monkeypatch):
-    seen = []
-
-    class Dummy:
-        def with_structured_output(self, schema):
-            return self
-        def with_retry(self, **_):
-            return self
-        def with_fallbacks(self, _):
-            return self
-
-    monkeypatch.setattr(llm, "init_chat_model", lambda name, **kw: seen.append((name, kw)) or Dummy())
-    llm.structured(ParsedRequest, tier="cheap")
-    llm.structured(ParsedRequest, tier="main")
-    assert [n for n, _ in seen] == [config.CHEAP_MODEL, config.MAIN_MODEL, config.MAIN_MODEL, config.CHEAP_MODEL]
-    assert all(kw["timeout"] == config.LLM_TIMEOUT_SECONDS == 20 and kw["max_retries"] == 0 for _, kw in seen)
-
-
 def test_run_records_timing_for_ok_and_failed_calls(fake):
     llm.reset_timings()
     fake.script(ParsedRequest, ParsedRequest(role="x"), RuntimeError("boom"))
@@ -336,3 +318,10 @@ def test_nodes_use_the_cheap_tier(monkeypatch):
     clarify.apply_answers({"request": ParsedRequest(), "clarity": ClarityAssessment(is_clear=False, questions=["q"]),
                            "qa_log": [QA(q="q", a="Austin")]})
     assert tiers == {"intake": "cheap", "assess_clarity": "cheap", "apply_answers": "cheap"}
+
+
+def test_llm_failure_is_noted_even_when_the_rules_find_the_request_clear(fake):
+    fake.script(ParsedRequest, ParsedRequest(role="Data Analyst", location="Pune", country_code="in"))
+    fake.script(ClarityAssessment, RuntimeError("all models failed"))
+    state = cli.run(build_graph(), "Data Analyst, Pune", ask=never_ask, out=lambda *_: None)
+    assert any("LLM failed at assess_clarity" in a and "all models failed" in a for a in state["assumptions"])

@@ -56,6 +56,8 @@ class AgentState(TypedDict, total=False):
     facts: list[Fact]
     outlook: OutlookDecision
 
+    llm_models: dict                    # node -> model(s) that answered; copied into RunNotes.models
+
     # Output
     brief_attempts: int
     validation_errors: list[str]
