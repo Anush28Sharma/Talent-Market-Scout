@@ -92,7 +92,7 @@ def test_decide_outlook_node_cites_fact_ids():
     ids = {f.label: f.id for f in out["facts"]}
     # 1,028 total matches, but the 23 relevant postings come from only 12 employers (< 20): not "Competitive"
     assert o.rating == "Favourable" and o.signals["market_count"] == 1028 and o.signals["distinct_employers"] == 12
-    assert o.reason_fact_ids == [ids["market_total"], ids["distinct_employers"], ids["share_posted_7d"]]
+    assert o.reason_fact_ids == [ids["market_total"], ids["distinct_employers"]]       # recency is not a reason
     assert o.confidence == "Medium"                              # n = 23
 
 

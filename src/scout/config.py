@@ -132,7 +132,10 @@ PAY_MIN_N_FOR_BAND = 4      # statistics.quantiles needs 4+ values; fewer = rang
 
 OUTLOOK_HARD_SENIOR_SHARE = 0.5
 OUTLOOK_HARD_MARKET_COUNT = 50
-OUTLOOK_HARD_VELOCITY_7D = 0.4
+# Recency is NOT a rating signal: searches fetch the newest postings first, so posting age is biased.
+# Seniority only counts when enough postings have a known seniority.
+OUTLOOK_MIN_SENIORITY_KNOWN = 10
+OUTLOOK_MIN_SENIORITY_COVERAGE = 0.5   # known / analysed
 OUTLOOK_COMPETITIVE_MARKET_COUNT = 200
 OUTLOOK_COMPETITIVE_EMPLOYERS = 20
 

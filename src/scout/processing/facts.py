@@ -43,7 +43,7 @@ def format_pct(share: float) -> str:
 
 # Outlook signal name -> fact label, so a rating can point at the facts behind it.
 SIGNAL_FACT_LABELS = {
-    "market_count": "market_total", "distinct_employers": "distinct_employers", "velocity_7d": "share_posted_7d",
+    "market_count": "market_total", "distinct_employers": "distinct_employers",
     "senior_share": "senior_share", "pay_disclosure": "pay_disclosure_share",
 }
 

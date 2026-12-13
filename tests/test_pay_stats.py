@@ -180,7 +180,7 @@ def test_a_wide_pay_sample_cannot_be_high_confidence():
 # ---------------------------------------------------------------- outlook: every branch
 
 def stats(**kw) -> MarketStats:
-    base = dict(n_analysed=40, market_count=100, distinct_employers=10, velocity_7d=0.2, senior_share=0.2)
+    base = dict(n_analysed=40, n_seniority_known=40, market_count=100, distinct_employers=10, velocity_7d=0.2, senior_share=0.2)
     return MarketStats(**{**base, **kw})
 
 
@@ -189,13 +189,22 @@ def test_hard_to_fill_when_senior_and_scarce():
     assert d.rating == "Hard to fill"
 
 
-def test_hard_to_fill_when_senior_and_hot():
-    d = decide_outlook(stats(senior_share=0.5, market_count=500, velocity_7d=0.4))
-    assert d.rating == "Hard to fill"                      # boundaries are inclusive for share and velocity
+def test_hard_to_fill_boundaries_are_inclusive_for_share_and_exclusive_for_count():
+    assert decide_outlook(stats(senior_share=0.5, market_count=49)).rating == "Hard to fill"
+    assert decide_outlook(stats(senior_share=0.49, market_count=10)).rating == "Favourable"
+    assert decide_outlook(stats(senior_share=0.9, market_count=50)).rating == "Favourable"
+
+
+def test_recency_no_longer_affects_the_rating():
+    """Postings are fetched newest first, so velocity is ~100% whatever the market is. It must not matter."""
+    hot = decide_outlook(stats(senior_share=0.9, market_count=500, velocity_7d=1.0))
+    cold = decide_outlook(stats(senior_share=0.9, market_count=500, velocity_7d=0.0))
+    assert hot.rating == cold.rating == "Favourable"
+    assert "velocity_7d" not in hot.signals
 
 
 def test_senior_alone_is_not_enough():
-    assert decide_outlook(stats(senior_share=0.9, market_count=100, velocity_7d=0.1)).rating == "Favourable"
+    assert decide_outlook(stats(senior_share=0.9, market_count=100)).rating == "Favourable"
 
 
 def test_competitive_when_many_postings_and_employers():
@@ -212,23 +221,47 @@ def test_favourable_is_the_default():
     assert decide_outlook(stats()).rating == "Favourable"
 
 
-def test_hard_to_fill_wins_over_competitive():
-    d = decide_outlook(stats(senior_share=0.7, velocity_7d=0.5, market_count=300, distinct_employers=30))
-    assert d.rating == "Hard to fill"
+# seniority coverage: the share only counts with >= 10 known postings AND >= 50% of analysed postings
+
+@pytest.mark.parametrize("known,analysed,counts", [
+    (10, 20, True),        # exactly the minimums
+    (20, 40, True),
+    (40, 40, True),
+    (9, 12, False),        # high coverage but fewer than 10 known
+    (10, 21, False),       # 10 known but under half of the postings
+    (5, 5, False),         # tiny sample, fully covered
+    (0, 40, False),
+])
+def test_seniority_only_counts_with_enough_coverage(known, analysed, counts):
+    d = decide_outlook(stats(n_analysed=analysed, n_seniority_known=known, senior_share=1.0, market_count=10))
+    assert d.rating == ("Hard to fill" if counts else "Favourable")
+    assert (d.signals["senior_share"] == 1.0) is counts
+    assert d.signals["seniority_coverage"] == known / analysed
+
+
+def test_the_bangalore_case_five_known_of_sixteen_is_ignored():
+    d = decide_outlook(stats(n_analysed=16, n_seniority_known=5, senior_share=1.0, market_count=40))
+    assert d.rating == "Favourable" and d.signals["senior_share"] is None
+
+
+def test_seniority_coverage_is_shown_but_never_triggers_anything():
+    d = decide_outlook(stats(n_analysed=40, n_seniority_known=1, senior_share=1.0, market_count=500))
+    assert d.signals["seniority_coverage"] == 1 / 40 and d.rating == "Favourable"
 
 
 def test_missing_signals_never_trigger_a_rating():
-    d = decide_outlook(stats(senior_share=None, market_count=None, velocity_7d=None))
+    d = decide_outlook(stats(senior_share=None, market_count=None))
     assert d.rating == "Favourable" and d.signals["senior_share"] is None
 
 
 def test_outlook_returns_signals_and_the_facts_behind_the_rating():
-    ids = {"market_count": "F2", "distinct_employers": "F3", "velocity_7d": "F7", "senior_share": "F9", "pay_disclosure": "F10"}
+    ids = {"market_count": "F2", "distinct_employers": "F3", "senior_share": "F9", "pay_disclosure": "F10"}
     d = decide_outlook(stats(market_count=300, distinct_employers=25), ids)
     assert d.rating == "Competitive" and d.reason_fact_ids == ["F2", "F3"]
-    assert set(d.signals) == {"market_count", "distinct_employers", "velocity_7d", "senior_share", "pay_disclosure"}
+    assert set(d.signals) == {"market_count", "distinct_employers", "senior_share", "seniority_coverage", "pay_disclosure"}
     h = decide_outlook(stats(senior_share=0.8, market_count=10), ids)
-    assert h.reason_fact_ids == ["F9", "F2", "F7"]
+    assert h.reason_fact_ids == ["F9", "F2"]
+    assert decide_outlook(stats(), ids).reason_fact_ids == ["F2", "F3"]
 
 
 def test_outlook_has_its_own_confidence():
@@ -415,7 +448,7 @@ def test_mix_facts_appear_only_with_extractions():
 def test_signal_fact_ids_maps_outlook_signals_to_facts():
     facts, ids, _ = facts_for([P(i, company=f"C{i}", days_ago=1) for i in range(5)])
     m = signal_fact_ids(ids)
-    assert m["market_count"] == ids["market_total"] and m["velocity_7d"] == ids["share_posted_7d"]
+    assert m["market_count"] == ids["market_total"] and "velocity_7d" not in m
     assert "senior_share" not in m                       # no extractions, so no such fact
 
 
