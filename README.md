@@ -20,7 +20,7 @@ It runs entirely on free tiers (Gemini, Groq, Adzuna).
 2. **Plan.** A search plan is drawn up (title variants, place, how many postings). You can approve or edit it (second pause).
 3. **Search.** A tool-calling agent decides which Adzuna queries to run. If too few relevant postings come back, a
    router (not the model) decides to broaden, and the agent decides how.
-4. **Analyse.** Postings are deduplicated and filtered for relevance. A model reads them in batches for skills and seniority;
+4. **Analyse.** Postings are deduplicated and sorted by title into keep, drop or uncertain (role families such as Java Developer count for Software Engineer); the model decides only the uncertain ones. It reads them in batches of 25 for skills and seniority;
    Python computes pay (employer-stated only), employers, skills, confidence tags, and a rule-based outlook.
 5. **Write.** A model writes prose using `{F3}`-style placeholders for numbers. A validator rejects any raw number or
    unknown fact and sends the draft back with the errors; after repeated failures a deterministic template is used.
@@ -107,6 +107,8 @@ It prints progress, the brief, and a table of model calls, and writes `runs/<tim
 behind the numbers, with an audit of what the relevance filters removed). Preferences such as currency persist in a local
 SQLite store between runs. With missing keys it stops immediately with a message saying which to add.
 
+**Sample output.** Two real runs are saved in `samples/`: [`01-data-analyst-bangalore`](samples/01-data-analyst-bangalore/brief.md) and [`02-engineer-texas`](samples/02-engineer-texas/brief.md) (the Texas run asked two clarifying questions first). Each folder has the brief (`brief.md`, `brief.json`), the questions and plan (`transcript.md`) and the postings behind every number (`postings.json`).
+
 **Streamlit app**
 
 ```bash
@@ -142,12 +144,13 @@ pytest -q
 - **Pay** uses only employer-stated salaries, annualised from the period detected in the text (or the size of the number), with
   implausible values dropped and counted. A band (the middle half of salaries) needs at least four values; fewer gives a
   range at most. Adzuna's estimated salaries are excluded and counted.
-- **Skills** are shown only if they appear in at least 3 postings and at least 10% of those analysed. Otherwise the brief
-  says no skill stands out instead of listing one-offs.
+- **Lead skills** are the top five by postings among skills named in at least 2 postings, each with a confidence tag. Below
+  3 postings or 10% of those analysed they are labelled *directional*. Only if no skill reaches 2 postings does the brief say
+  none were identified. Generic abilities (communication, data quality...) are never counted.
 - **Employers.** If one employer has at least 25% of a real sample (10 or more postings), the brief calls that out; if
   employers are nearly all different it says hiring is spread.
 - **Hiring outlook** (`Favourable`, `Competitive`, `Hard to fill`) is a fixed rule over demand signals: total matches, distinct
-  employers, and the senior share when enough seniority is known. It measures posting demand, **not** how many candidates exist.
+  employers, and the senior share when at least 10 levels are known covering half the postings. It measures posting demand, **not** how many candidates exist.
 - **Run notes** show how many postings were fetched, deduplicated, kept by title and by the model's check (with the most common
   dropped titles), the searches run, the questions asked, assumptions, data caveats, API errors, and which model answered each step.
   The caveats list what to distrust.
