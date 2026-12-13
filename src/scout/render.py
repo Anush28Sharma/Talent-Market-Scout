@@ -7,13 +7,22 @@ import re
 from scout.processing.facts import format_money, plural
 from scout.schemas import Fact, MarketBrief
 
-_PLACEHOLDER = re.compile(r"\{(F\d+)\}")
+_PLACEHOLDER = re.compile(r"([$£€₹]?)\{(F\d+)\}")
+_SYMBOLS = "$£€₹"
 
 
 def substitute(text: str, facts: list[Fact]) -> str:
-    """Replace each {F#} with that fact's display string. Unknown ids become '(unavailable)'."""
+    """Replace each {F#} with that fact's display string. Unknown ids become '(unavailable)'.
+    A display string that already carries a currency symbol never gets a second one: a model that
+    writes '$' before the placeholder must not produce '$$169,050'."""
     display = {f.id: f.display for f in facts}
-    return _PLACEHOLDER.sub(lambda m: display.get(m.group(1), "(unavailable)"), text)
+
+    def one(m):
+        symbol, fid = m.group(1), m.group(2)
+        shown = display.get(fid, "(unavailable)")
+        return shown if (symbol and shown[:1] in _SYMBOLS) else symbol + shown
+
+    return _PLACEHOLDER.sub(one, text)
 
 
 _DIMENSION_TITLES = {"demand": "Demand", "compensation": "Compensation", "skills": "Skills", "other": "Other"}
@@ -56,6 +65,7 @@ def brief_to_markdown(brief: MarketBrief) -> str:
     lines += [
         f"**Postings:** fetched {n.postings_fetched}, after dedupe {n.postings_deduped}, "
         f"relevant by title {n.postings_relevant}, analysed {n.postings_analysed}.",
+        f"**Relevance filters:** {n.postings_dropped_title_filter} removed by title, {n.postings_dropped_llm_check} by the model's check.",
         f"**Pay:** {n.pay_disclosed} with employer-stated pay; {n.pay_predicted_excluded} Adzuna-estimated salaries excluded.",
         f"**Searches:** {len(n.searches)} run, {n.retries_used} broadening rounds.", ""]
     for s in n.searches:
@@ -63,7 +73,7 @@ def brief_to_markdown(brief: MarketBrief) -> str:
         lines.append(f"- \"{s.query}\" in {s.where or 'whole country'} [{s.country}], last {s.max_days_old} days: {status}")
     if n.searches:
         lines.append("")
-    for title, items in (("Assumptions", n.assumptions), ("Data caveats", n.data_caveats), ("API errors", n.api_errors)):
+    for title, items in (("Most common dropped titles", n.top_dropped_titles), ("Assumptions", n.assumptions), ("Data caveats", n.data_caveats), ("API errors", n.api_errors)):
         if items:
             lines += [f"**{title}**"] + [f"- {x}" for x in items] + [""]
     if n.models:

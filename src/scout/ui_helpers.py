@@ -4,7 +4,7 @@ from collections import Counter
 
 from langchain_core.messages import AIMessage
 
-from scout.processing.stats import employer_display_names
+from scout.processing.skills import qualifying_skills
 
 # The pipeline as the user sees it: five stages, each covering several graph nodes.
 STAGES: list[tuple[str, set[str]]] = [
@@ -101,7 +101,7 @@ def kpi_cards(state) -> list[dict]:
         pay_sub = f"range from {s.pay_n} stated salar{'y' if s.pay_n == 1 else 'ies'}; too few for a median"
     else:
         pay, pay_sub = "Not enough data", "no usable stated salaries"
-    top = f.get("top_employer")
+    top_name, top_share = s.top_employer_name, s.top_employer_share
     return [
         {"label": "Relevant postings", "value": str(s.n_analysed), "sub": f"of {s.n_fetched} fetched"},
         {"label": "Market size", "value": f["market_total"].display if "market_total" in f else "n/a",
@@ -110,35 +110,36 @@ def kpi_cards(state) -> list[dict]:
         {"label": "Pay transparency", "value": f["pay_disclosure_share"].display if "pay_disclosure_share" in f else "n/a",
          "sub": f"{s.pay_disclosed} of {s.n_analysed} postings state pay"},
         {"label": "Employers", "value": str(s.distinct_employers) if s.n_analysed else "n/a",
-         "sub": f"led by {top.display}" if top else "distinct companies"},
+         "sub": f"{top_name} leads with {round(top_share * 100)}% of roles" if top_name else "distinct companies"},
     ]
 
 
 def skill_rows(state, limit: int = 10) -> list[dict]:
-    """Top skills as share of analysed postings (a skill counts once per posting)."""
+    """Skills that count as in demand: in >= 3 analysed postings AND >= 10% of them (once per posting)."""
     n = state["stats"].n_analysed
-    if not n:
-        return []
     return [{"skill": name, "share": len(ids) / n, "postings": len(ids)}
-            for name, ids in list(state.get("skill_counts", {}).items())[:limit]]
+            for name, ids in list(qualifying_skills(state.get("skill_counts", {}), n).items())[:limit]]
 
 
 def employer_rows(state) -> list[dict]:
-    names = employer_display_names(state.get("postings", []))
-    return [{"name": names.get(e.name, e.name.title()), "count": e.count, "staffing": e.staffing}
+    return [{"name": e.label or e.name.title(), "count": e.count, "staffing": e.staffing}
             for e in state["stats"].top_employers]
 
 
 def posting_rows(state) -> list[dict]:
     """Evidence table: the relevant postings with what was extracted from each."""
     extractions = {e.posting_id: e for e in state.get("extractions", [])}
+    counted: dict[str, list[str]] = {}
+    for skill, ids in state.get("skill_counts", {}).items():
+        for pid in ids:
+            counted.setdefault(pid, []).append(skill)
     rows = []
     for p in state.get("postings", []):
         e = extractions.get(p.id)
         rows.append({
             "Title": p.title, "Company": p.company, "Location": p.location,
             "Pay stated": "yes" if p.salary_disclosed else ("estimate only" if p.salary_is_predicted == "1" and p.salary_min else "no"),
-            "Seniority": e.seniority if e else "unknown", "Skills": ", ".join(e.skills) if e else "",
+            "Seniority": e.seniority if e else "unknown", "Skills": ", ".join(counted.get(p.id, [])),
             "Posted": (p.created or "")[:10], "Link": p.url or "",
         })
     return rows

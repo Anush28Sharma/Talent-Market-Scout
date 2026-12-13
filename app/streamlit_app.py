@@ -274,9 +274,10 @@ def results(state):
     with tabs[2]:
         rows = skill_rows(state)
         body = ui.bars([(r["skill"], r["share"], f'{round(r["share"] * 100)}%') for r in rows], max_value=1.0) if rows else \
-            ui.empty("No skills were found in these postings.")
-        st.markdown(ui.card("Most requested skills", f"Share of the {stats.n_analysed} analysed postings that mention each skill. "
-                            "Skills come from the title and a ~500-character excerpt, so niche skills are undercounted.", body),
+            ui.empty("No skill appears in enough postings (at least 3, and 10% of them) to call it in demand. "
+                                                                                 "The short excerpts name few tools: see the coverage note in Run notes.")
+        st.markdown(ui.card("Most requested skills", f"Skills named in at least 3 postings and 10% of the {stats.n_analysed} analysed ones. "
+                            "They come from the title and a ~500-character excerpt, so niche skills are undercounted.", body),
                     unsafe_allow_html=True)
 
     with tabs[3]:

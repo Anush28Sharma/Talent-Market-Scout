@@ -51,6 +51,7 @@ class AgentState(TypedDict, total=False):
     postings: list[Posting]             # deduped, title-relevant (overwritten by each collect)
     n_fetched: int                      # raw postings across all searches (before dedupe)
     n_deduped: int                      # after dedupe, before the relevance filter
+    dropped_titles: list[str]           # titles the title filter removed (audit trail)
     api_errors: Annotated[list[str], operator.add]
 
     # Analysis

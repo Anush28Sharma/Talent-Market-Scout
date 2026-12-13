@@ -9,17 +9,25 @@ import json
 from langgraph.types import interrupt
 from pydantic import ValidationError
 
-from scout import llm, prompts
+from scout import config, llm, prompts
 from scout.schemas import ParsedRequest, SearchPlan
 
 
+def _is_abbreviation(variant: str, role: str) -> bool:
+    """'swe', 'sde', 'ba': a lone short token is a jargon abbreviation, which job boards match badly."""
+    v = variant.strip()
+    return " " not in v and len(v) <= 4 and v.lower() != (role or "").strip().lower()
+
+
 def _clean_plan(plan: SearchPlan, req: ParsedRequest) -> SearchPlan:
-    """Make the plan agree with the request: role first, request's place and country win."""
+    """Make the plan agree with the request: role first, request's place and country win, no abbreviations,
+    and a fetch target of at least PLAN_TARGET_MIN."""
     variants: list[str] = []
     for v in [req.role or "", *plan.title_variants]:
-        if v.strip() and v.strip().lower() not in {x.lower() for x in variants}:
+        if v.strip() and v.strip().lower() not in {x.lower() for x in variants} and not _is_abbreviation(v, req.role or ""):
             variants.append(v.strip())
     return plan.model_copy(update={
+        "target": min(max(plan.target, config.PLAN_TARGET_MIN), config.ADZUNA_MAX_RESULTS),
         "title_variants": variants[:4] or [plan.location],
         "location": (req.location or plan.location or "").strip(),
         "country_code": (req.country_code or plan.country_code or "").strip().lower(),
@@ -30,7 +38,8 @@ def default_plan(req: ParsedRequest, raw_request: str = "") -> SearchPlan:
     """Used when the LLM is unavailable: search the role as written."""
     role = req.role or raw_request.split(",")[0].strip() or "jobs"
     return SearchPlan(
-        title_variants=[role], location=req.location or "", country_code=(req.country_code or "").lower())
+        title_variants=[role], location=req.location or "", country_code=(req.country_code or "").lower(),
+        target=config.PLAN_TARGET_DEFAULT)
 
 
 def plan_search(state):
@@ -62,7 +71,8 @@ def resolve_plan_review(original: SearchPlan, answer) -> dict:
         try:
             raw = json.loads(edited) if isinstance(edited, str) else edited
             plan = SearchPlan.model_validate(raw)
-            plan = plan.model_copy(update={"country_code": plan.country_code.strip().lower()})
+            plan = plan.model_copy(update={"country_code": plan.country_code.strip().lower(),
+                                           "target": min(max(plan.target, config.PLAN_TARGET_MIN), config.ADZUNA_MAX_RESULTS)})
             if plan != original:
                 notes.append("Search plan was edited by the user")
         except (ValueError, ValidationError) as e:  # json.JSONDecodeError is a ValueError

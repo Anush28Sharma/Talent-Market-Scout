@@ -57,7 +57,7 @@ def ladder_calls(plan: SearchPlan, search_round: int, tried: list[tuple], limit:
         note = f"Broadened by the fallback ladder: searched all of '{plan.country_code}' for 60 days"
     calls = []
     for i, (what, where, d) in enumerate(candidates):
-        args = {"what": what, "where": where, "country": plan.country_code, "max_days_old": d, "max_results": 100}
+        args = {"what": what, "where": where, "country": plan.country_code, "max_days_old": d, "max_results": plan.target}
         if plan.exclusions:
             args["what_exclude"] = " ".join(plan.exclusions)
         if query_key(args) in tried or any(query_key(c["args"]) == query_key(args) for c in calls):
@@ -137,9 +137,11 @@ def collect(state):
     relevant = [p for p in deduped if is_relevant_title(
         p.title, request.role or plan.title_variants[0], plan.title_variants, plan.exclusions)]
 
+    kept_ids = {p.id for p in relevant}
     new_records = records[len(state.get("searches_run", [])):]  # earlier rounds are already recorded
     return {
         "postings": relevant,
+        "dropped_titles": [p.title for p in deduped if p.id not in kept_ids],   # audit: removed by the title filter
         "n_fetched": len(all_postings),
         "n_deduped": len(deduped),
         "market_count": market_count,

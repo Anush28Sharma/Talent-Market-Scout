@@ -8,6 +8,7 @@ is always produced.
 from datetime import datetime, timezone
 
 from scout import briefing, config, llm, prompts, render
+from scout.processing.skills import lead_skills
 from scout.schemas import BriefDraft
 
 TOTAL_ATTEMPTS = config.BRIEF_PRIMARY_ATTEMPTS + config.BRIEF_FALLBACK_ATTEMPTS
@@ -32,7 +33,7 @@ def write_brief(state):
         request_json=state["request"].model_dump_json(),
         qa=[(x.q, x.a) for x in state.get("qa_log", [])], assumptions=state.get("assumptions", []),
         facts=state["facts"], outlook=state["outlook"],
-        lead_skills=briefing.lead_skills(state.get("skill_counts", {})),
+        lead_skills=lead_skills(state.get("skill_counts", {}), stats.n_analysed),
         errors=state.get("validation_errors") or None)
     start = 0 if attempt < config.BRIEF_PRIMARY_ATTEMPTS else 1   # last try goes to the next model
     try:

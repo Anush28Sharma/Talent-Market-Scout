@@ -87,7 +87,7 @@ class SearchPlan(BaseModel):
     country_code: str = Field(description="2-letter lowercase Adzuna country code.")
     distance_km: int | None = Field(None, description="Search radius around the location, if useful.")
     max_days_old: int = Field(30, description="Only postings newer than this many days.")
-    target: int = Field(30, description="Relevant postings wanted.")
+    target: int = Field(150, description="How many postings to fetch (150 to 250). Never below 100.")
     exclusions: list[str] = Field(default_factory=list, description="Words to exclude, e.g. 'intern'.")
 
 
@@ -118,7 +118,8 @@ class Fact(BaseModel):
 
 
 class EmployerCount(BaseModel):
-    name: str                     # normalised employer name
+    name: str                     # normalised employer name (lower-case key)
+    label: str = ""               # the most common original spelling ('IBM'), for display
     count: int
     staffing: bool = False        # looks like a staffing agency / consultancy
 
@@ -153,6 +154,17 @@ class MarketStats(BaseModel):
     top_employers: list[EmployerCount] = Field(default_factory=list)
     top5_concentration: float | None = None
     staffing_share: float | None = None
+    top_employer_name: str | None = None          # original spelling
+    top_employer_count: int = 0
+    top_employer_share: float | None = None       # top employer's postings / ALL analysed postings
+    employer_spread: float | None = None          # distinct employers / postings with an employer
+    # skills
+    n_with_skills: int = 0                        # analysed postings with at least one identified skill
+    skills_coverage: float | None = None
+    # audit: what the two relevance filters removed
+    n_dropped_title: int = 0
+    n_dropped_llm: int = 0
+    top_dropped_titles: list[str] = Field(default_factory=list)   # "Title xN (stage)", top 10
     # mix (from extractions when present; otherwise counted as unknown)
     seniority_mix: dict[str, int] = Field(default_factory=dict)
     n_seniority_known: int = 0
@@ -224,6 +236,9 @@ class RunNotes(BaseModel):
     postings_deduped: int = 0
     postings_relevant: int = 0
     postings_analysed: int = 0
+    postings_dropped_title_filter: int = 0
+    postings_dropped_llm_check: int = 0
+    top_dropped_titles: list[str] = Field(default_factory=list)
     pay_disclosed: int = 0
     pay_predicted_excluded: int = 0
     retries_used: int = 0

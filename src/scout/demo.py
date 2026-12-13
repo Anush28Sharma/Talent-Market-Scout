@@ -17,7 +17,7 @@ from pathlib import Path
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from scout import adzuna, llm
+from scout import adzuna, config, llm
 from scout.schemas import (
     BriefDraft, ClarityAssessment, ExtractionBatch, InsightDraft, ParsedRequest, PostingExtraction, SearchPlan,
 )
@@ -139,7 +139,7 @@ def _agent_reply(messages) -> AIMessage:
     _seed(scenario.fixture, plan.country_code, what, where, days)
     call = {"name": "search_jobs", "type": "tool_call", "id": f"demo-{done}",
             "args": {"what": what, "where": where, "country": plan.country_code,
-                     "max_days_old": days, "max_results": 50}}
+                     "max_days_old": days, "max_results": plan.target}}
     return AIMessage(content="", tool_calls=[call])
 
 
@@ -160,24 +160,46 @@ def _draft(messages) -> BriefDraft:
     text = _human(messages)
     facts = _FACT.findall(text)
     by_label = {label: fid for fid, label, _ in facts}
+    shown = {fid: display for fid, _, display in facts}      # a writer may read the values; it still writes placeholders
     request = json.loads(re.search(r"Request: (\{.*?\})\n", text, re.S).group(1))
     role, place = request.get("role") or "this role", request.get("location") or "this market"
     f = by_label.get
-    shown = {fid: display for fid, _, display in facts}      # a writer may read the values; it still writes placeholders
     one = shown.get(f("postings_analysed")) == "1"
     skills = [(label[6:], fid) for fid, label, _ in facts if label.startswith("skill:")][:3]
+    concentrated = bool(f("employer_concentration"))
 
     first = (f"{{{f('postings_analysed')}}} relevant {role} {'posting was' if one else 'postings were'} analysed in {place}"
              + (f", out of {{{f('market_total')}}} total Adzuna matches." if f("market_total") else "."))
     pay_share = f("pay_disclosure_share")
-    second = ("Pay information is limited." if not pay_share
-              else "No posting states pay." if shown.get(pay_share) == "0%"
-              else f"Employers state pay in only {{{pay_share}}} of them.")
+    if f("pay_median_annual"):
+        second = f"Stated pay centres on {{{f('pay_median_annual')}}} a year, but only {{{pay_share}}} of postings state it."
+    elif pay_share and shown.get(pay_share) == "0%":
+        second = "No posting states pay."
+    elif pay_share:
+        second = f"Pay is rarely stated: only {{{pay_share}}} of postings include it."
+    else:
+        second = "Pay information is limited."
+    third = (f" {{{f('top_employer_name')}}} alone accounts for {{{f('top_employer_share')}}} of the roles." if concentrated
+             else " Hiring is spread across many employers." if f("employer_spread") else "")
+
     insights = [InsightDraft(dimension="demand", fact_ids=[x for x in (f("postings_analysed"), f("market_total")) if x],
                              statement=first)]
-    if f("distinct_employers") and f("top_employer"):
-        insights.append(InsightDraft(dimension="demand", fact_ids=[f("distinct_employers"), f("top_employer")],
-                                     statement=f"Hiring is spread across {{{f('distinct_employers')}}} distinct employers, led by {{{f('top_employer')}}}."))
+    if concentrated:
+        ids = [f("top_employer_name"), f("top_employer_postings"), f("top_employer_share")]
+        insights.append(InsightDraft(dimension="demand", fact_ids=ids,
+                                     statement=f"{{{ids[0]}}} posted {{{ids[1]}}} of the analysed roles, {{{ids[2]}}} of the sample, "
+                                               "so hiring leans heavily on one employer."))
+    elif f("employer_spread"):
+        insights.append(InsightDraft(dimension="demand", fact_ids=[f("distinct_employers"), f("postings_analysed")],
+                                     statement=f"Hiring is spread across many employers: {{{f('distinct_employers')}}} different "
+                                               f"companies posted the {{{f('postings_analysed')}}} analysed roles."))
+    elif f("distinct_employers") and f("top_employer_name"):
+        insights.append(InsightDraft(dimension="demand", fact_ids=[f("distinct_employers"), f("top_employer_name"), f("top_employer_postings")],
+                                     statement=f"Roles come from {{{f('distinct_employers')}}} distinct employers; the largest, "
+                                               f"{{{f('top_employer_name')}}}, posted {{{f('top_employer_postings')}}}."))
+    if f("senior_share"):
+        insights.append(InsightDraft(dimension="demand", fact_ids=[f("senior_share")],
+                                     statement=f"{{{f('senior_share')}}} of the roles that state a seniority are senior positions."))
     if f("pay_median_annual"):
         insights.append(InsightDraft(dimension="compensation", fact_ids=[f("pay_median_annual"), f("pay_band_annual")],
                                      statement=f"Stated annual pay has a median of {{{f('pay_median_annual')}}}, with the middle half of postings between {{{f('pay_band_annual')}}}."))
@@ -193,18 +215,23 @@ def _draft(messages) -> BriefDraft:
         names = ", ".join(f"{name} ({{{fid}}})" for name, fid in skills)
         insights.append(InsightDraft(dimension="skills", fact_ids=[fid for _, fid in skills],
                                      statement=f"The most requested skills are {names}."))
-    if f("top5_employer_share"):
-        insights.append(InsightDraft(dimension="other", fact_ids=[f("top5_employer_share")],
-                                     statement=f"Listings are concentrated: the five biggest employers account for {{{f('top5_employer_share')}}} of them."))
+    elif f("skills_coverage"):
+        insights.append(InsightDraft(dimension="skills", fact_ids=[f("skills_coverage")],
+                                     statement=f"Skills could be identified in only {{{f('skills_coverage')}}} of the postings, "
+                                               "and none appears often enough to count as a clear trend."))
     while len(insights) < 3:
-        insights.append(InsightDraft(dimension="other", fact_ids=[f("postings_analysed")],
+        insights.append(InsightDraft(dimension="demand", fact_ids=[f("postings_analysed")],
                                      statement=f"This brief rests on {{{f('postings_analysed')}}} analysed postings."))
     behind = [x.strip() for x in re.search(r"facts behind it: ([^\n]*)", text).group(1).split(",") if x.strip().startswith("F")]
     reason = ("Rated on demand signals only: " + " and ".join(f"{{{x}}}" for x in behind[:2]) + " in the sample."
               if behind else "Rated on demand signals only.")
-    lead = ", ".join(name for name, _ in skills) or "the skills that recur in the postings"
-    return BriefDraft(summary=f"{first} {second}", insights=insights[:8], outlook_reason=reason,
-                      rationale=f"Searching under the title {role} matches how employers write this role; lead with {lead}.")
+    lead = ", ".join(name for name, _ in skills)
+    rationale = (f"Searching under the title {role} matches how employers write this role; lead with {lead}, "
+                 f"each named in roughly {{{skills[0][1]}}} of postings or more." if skills else
+                 f"Searching under the title {role} matches how employers write this role; "
+                 f"{{{f('market_total') or f('postings_analysed')}}} {'total matches' if f('market_total') else 'analysed postings'} "
+                 "support it, though no skill stands out.")
+    return BriefDraft(summary=f"{first} {second}{third}", insights=insights[:8], outlook_reason=reason, rationale=rationale)
 
 
 class _Scripted:

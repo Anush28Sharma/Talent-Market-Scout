@@ -10,7 +10,8 @@ from scout import config
 from scout.processing.confidence import confidence, employer_consistent, pay_consistent, skill_consistent
 from scout.processing.dedupe import norm_company
 from scout.processing.salary import PaySummary
-from scout.processing.stats import employer_display_names, is_staffing, parse_created
+from scout.processing.skills import postings_with_any_skill, qualifying_skills
+from scout.processing.stats import is_concentrated, is_staffing, parse_created
 from scout.schemas import Fact, MarketStats, Posting
 
 
@@ -83,14 +84,24 @@ def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, no
         r.add("distinct_employers", stats.distinct_employers, str(stats.distinct_employers), n, confidence(n), all_ids)
     if stats.top_employers:
         top = stats.top_employers[0]
-        shown_name = employer_display_names(analysed).get(top.name, top.name.title())
         top_ids = [p.id for p in analysed if norm_company(p.company) == top.name]
-        r.add("top_employer", shown_name, f"{shown_name} ({plural(top.count, 'posting')})", n,
+        # atomic: the name, the count and the share are separate facts, so prose can say
+        # "Oracle posted 15 of the analysed roles" without repeating one fact twice
+        r.add("top_employer_name", stats.top_employer_name, stats.top_employer_name, n,
+              confidence(n, employer_consistent(top.count)), top_ids)
+        r.add("top_employer_postings", top.count, str(top.count), n, confidence(n, employer_consistent(top.count)), top_ids)
+        r.add("top_employer_share", stats.top_employer_share, format_pct(stats.top_employer_share), n,
               confidence(n, employer_consistent(top.count)), top_ids)
         in_top5 = {e.name for e in stats.top_employers}
         r.add("top5_employer_share", stats.top5_concentration, format_pct(stats.top5_concentration), n,
               confidence(n), [p.id for p in analysed if norm_company(p.company) in in_top5])
-    if stats.staffing_share is not None:
+    if is_concentrated(stats):   # exists only when it is worth saying: a real sample dominated by one employer
+        r.add("employer_concentration", stats.top_employer_share, format_pct(stats.top_employer_share), n,
+              confidence(n, True), [p.id for p in analysed if norm_company(p.company) == stats.top_employers[0].name])
+    if (stats.employer_spread is not None and stats.employer_spread >= config.SPREAD_RATIO
+            and n >= config.SPREAD_MIN_POSTINGS):
+        r.add("employer_spread", stats.employer_spread, format_pct(stats.employer_spread), n, confidence(n), all_ids)
+    if stats.staffing_share:   # a 0% staffing share is not worth a fact
         r.add("staffing_agency_share", stats.staffing_share, format_pct(stats.staffing_share), n, confidence(n),
               [p.id for p in analysed if norm_company(p.company) and is_staffing(p.company)])
 
@@ -114,9 +125,11 @@ def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, no
     if stats.pay_disclosure is not None:
         r.add("pay_disclosure_share", stats.pay_disclosure, format_pct(stats.pay_disclosure), n, confidence(n),
               pay.stated_ids)
-        r.add("pay_stated_count", stats.pay_disclosed, str(stats.pay_disclosed), n, confidence(n), pay.stated_ids)
-    r.add("pay_predicted_excluded", stats.pay_predicted_excluded, str(stats.pay_predicted_excluded), n,
-          confidence(n), pay.predicted_ids)
+        if stats.pay_disclosed:
+            r.add("pay_stated_count", stats.pay_disclosed, str(stats.pay_disclosed), n, confidence(n), pay.stated_ids)
+    if stats.pay_predicted_excluded:
+        r.add("pay_predicted_excluded", stats.pay_predicted_excluded, str(stats.pay_predicted_excluded), n,
+              confidence(n), pay.predicted_ids)
     if stats.pay_outliers_dropped:
         r.add("pay_outliers_dropped", stats.pay_outliers_dropped, str(stats.pay_outliers_dropped), n,
               confidence(n), pay.outlier_ids)
@@ -133,8 +146,12 @@ def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, no
         r.add("pay_min_annual", stats.pay_min, format_money(stats.pay_min, cur), stats.pay_n, "Low", pay.used_ids)
         r.add("pay_max_annual", stats.pay_max, format_money(stats.pay_max, cur), stats.pay_n, "Low", pay.used_ids)
 
-    # skills: the most requested, as a share of analysed postings (a skill counts once per posting)
-    for name, posting_ids in list((skill_counts or {}).items())[: config.TOP_SKILL_FACTS]:
+    # skills: only those seen in >= 3 postings AND >= 10% of them (a singleton is not a trend). Coverage tells the
+    # reader how much of the sample named any skill at all (excerpts are ~500 characters and often boilerplate).
+    if n and stats.skills_coverage is not None:
+        with_skills = postings_with_any_skill(skill_counts or {})
+        r.add("skills_coverage", stats.skills_coverage, format_pct(stats.skills_coverage), n, confidence(n), with_skills)
+    for name, posting_ids in list(qualifying_skills(skill_counts or {}, n).items())[: config.TOP_SKILL_FACTS]:
         share = len(posting_ids) / n
         r.add(f"skill:{name}", share, format_pct(share), n, confidence(n, skill_consistent(share)), posting_ids)
 
