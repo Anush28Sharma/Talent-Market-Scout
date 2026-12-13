@@ -73,7 +73,7 @@ def concentrated(facts: list[Fact]) -> bool:
     return any(f.label == "employer_concentration" for f in facts)
 
 
-def validate_draft(draft: BriefDraft, facts: list[Fact], request: ParsedRequest, skill_counts: dict) -> list[str]:
+def validate_draft(draft: BriefDraft, facts: list[Fact], request: ParsedRequest, skill_counts: dict, rating: str | None = None) -> list[str]:
     """Every problem found, worded so the model can fix it. Empty list = valid."""
     ids = {f.id for f in facts}
     by_id = {f.id: f for f in facts}
@@ -109,6 +109,11 @@ def validate_draft(draft: BriefDraft, facts: list[Fact], request: ParsedRequest,
             repeated = [pid for pid, n in Counter(PLACEHOLDER.findall(sentence)).items() if n > 1]
             if repeated:
                 errors.append(f"{where}: {{{repeated[0]}}} appears twice in one sentence; use each fact once per sentence")
+    if rating and rating != "Competitive" and re.search(r"compet|chasing|fierce", draft.outlook_reason, re.IGNORECASE):
+        errors.append(f"outlook_reason: the rating is {rating}, so do not describe companies competing for candidates; "
+                      "explain why hiring looks " + ("straightforward" if rating == "Favourable" else "hard"))
+    if rating == "Competitive" and re.search(r"straightforward|easy|easily", draft.outlook_reason, re.IGNORECASE):
+        errors.append("outlook_reason: the rating is Competitive, so do not say hiring is easy")
     if _JARGON.search(draft.outlook_reason):
         errors.append("outlook_reason: write it in plain English for a non-analyst; avoid words like "
                       "'signal', 'proxy', 'demand-side', 'fact'")
@@ -143,6 +148,9 @@ def validate_draft(draft: BriefDraft, facts: list[Fact], request: ParsedRequest,
                       f"{config.SUMMARY_MIN_SENTENCES} to {config.SUMMARY_MAX_SENTENCES}")
     if has_data and len(set(PLACEHOLDER.findall(draft.summary))) < 2:
         errors.append("summary must state at least two findings, each using a different fact placeholder")
+    pay_ids = {f.id for f in facts if f.label in ("pay_median_annual", "pay_min_annual", "pay_disclosure_share") and not is_trivial(f)}
+    if has_data and pay_ids and not (pay_ids & set(PLACEHOLDER.findall(draft.summary))):
+        errors.append("summary must state the pay finding (use the pay_median_annual or pay_disclosure_share fact)")
     if has_data:
         specific_available = {f.id for f in facts if f.label not in _COUNT_ONLY and not is_trivial(f)}
         cited_specific = set(PLACEHOLDER.findall(draft.rationale)) & specific_available
@@ -323,7 +331,7 @@ def template_draft(facts: list[Fact], request: ParsedRequest, outlook, skill_cou
     if "pay_median_annual" in f:
         s2 = f"Stated pay centres on {{{f['pay_median_annual']}}} a year, though only {{{share_pay[0]}}} of postings state it."
     elif share_pay and value.get("pay_disclosure_share") == 0:
-        s2 = "None of the postings states pay."
+        s2 = f"No posting states pay ({{{share_pay[0]}}} disclose it)."
     elif share_pay:
         s2 = f"Pay is rarely stated: only {{{share_pay[0]}}} of postings include it."
     else:

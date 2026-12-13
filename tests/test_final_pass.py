@@ -192,3 +192,32 @@ def test_seniority_words_are_not_excluded_by_default():
     assert set(config.DEFAULT_PLAN_EXCLUSIONS) == {"intern", "trainee", "apprentice"}
     assert classify_title("Senior Data Analyst", "data analyst", ["Data Analyst"], DEFAULT_EXCLUSIONS) == "keep"
     assert classify_title("Principal Software Engineer", AUSTIN_ROLE, AUSTIN_VARIANTS, DEFAULT_EXCLUSIONS) == "keep"
+
+
+# ---------------------------------------------------------------- rules added after the first live Bangalore run
+
+def test_summary_must_state_the_pay_finding_when_pay_facts_exist(aus):
+    d = draft_of(aus)
+    ids = {f.label: f.id for f in aus["facts"]}
+    no_pay = d.model_copy(update={"summary": f"{{{ids['postings_analysed']}}} roles. {{{ids['distinct_employers']}}} employers."})
+    errs = validate_draft(no_pay, aus["facts"], aus["request"], aus["skill_counts"])
+    assert any("summary must state the pay finding" in e for e in errs)
+
+
+@pytest.mark.parametrize("rating,reason,bad", [
+    ("Favourable", "Many employers are competing for the same people.", True),
+    ("Favourable", "Openings are plentiful, so hiring should be straightforward.", False),
+    ("Competitive", "Hiring is easy here.", True),
+    ("Competitive", "Many employers are competing for the same people.", False),
+])
+def test_the_outlook_reason_may_not_contradict_the_rating(aus, rating, reason, bad):
+    d = draft_of(aus).model_copy(update={"outlook_reason": reason})
+    errs = validate_draft(d, aus["facts"], aus["request"], aus["skill_counts"], rating=rating)
+    assert any("outlook_reason" in e for e in errs) is bad
+
+
+def test_a_zero_disclosure_summary_still_cites_the_pay_fact():
+    from tests.test_brief_pipeline import analysed_state
+    st = analysed_state("niche_rust_pune", "Rust Developer", ["Rust Engineer"], "in")
+    d = draft_of(st)
+    assert validate_draft(d, st["facts"], st["request"], st["skill_counts"], rating=st["outlook"].rating) == []

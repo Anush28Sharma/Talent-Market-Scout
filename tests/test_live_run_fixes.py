@@ -294,7 +294,7 @@ def test_no_staffing_fact_when_the_share_is_zero(aus, blr):
 def test_the_validator_rejects_an_insight_about_a_zero_or_trivial_fact():
     facts = [fact(1, "postings_analysed", value=40), fact(2, "market_total"), fact(3, "staffing_agency_share", "0%", value=0),
              fact(4, "pay_disclosure_share", "0%", value=0), fact(5, "distinct_employers"), fact(6, "top5_employer_share")]
-    base = dict(summary="{F1} roles. {F2} matches.", rationale="Because {F5} and {F6}.", outlook_reason="ok")
+    base = dict(summary="{F1} roles. {F2} matches. Pay: {F4}.", rationale="Because {F5} and {F6}.", outlook_reason="ok")
     lead = [InsightDraft(dimension="demand", fact_ids=["F5", "F1"], statement="{F5} employers hire {F1} roles."),
             InsightDraft(dimension="demand", fact_ids=["F6"], statement="The top five hold {F6}.")]
     trivial = BriefDraft(**base, insights=lead + [InsightDraft(dimension="other", fact_ids=["F3"], statement="Staffing agencies are {F3}.")])

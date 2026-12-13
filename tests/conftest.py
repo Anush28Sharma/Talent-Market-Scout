@@ -95,7 +95,8 @@ def fake_draft(messages) -> BriefDraft:
     cites = [fid for fid in (pay, skill, conc, distinct) if fid] + specific
     pair = list(dict.fromkeys(cites))[:2] or [first]
     return BriefDraft(
-        summary=f"Fake prose: {{{first}}} relevant postings were studied. A second finding is {{{second}}}.",
+        summary=f"Fake prose: {{{first}}} relevant postings were studied. A second finding is {{{second}}}."
+                + (f" Pay is {{{pay or ids['pay_disclosure_share']}}}." if pay or "pay_disclosure_share" in ids else ""),
         insights=insights, rationale="Fake prose: the title follows " + " and ".join(f"{{{x}}}" for x in pair) + ".",
         outlook_reason="Fake prose: demand looks steady for this role.")
 

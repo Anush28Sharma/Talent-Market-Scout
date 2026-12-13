@@ -229,8 +229,8 @@ INPUTS: the hiring request, the clarifying Q&A, assumptions, a FACTS table (id |
 n | confidence), the hiring outlook (a rating with the facts behind it).
 
 OUTPUT (BriefDraft):
-- summary: 2-3 sentences stating the 2-3 findings that matter most for the decision, drawn from: pay (if
-  it is available), whether hiring is concentrated in one employer or spread across many, the most
+- summary: 2-3 sentences stating the 2-3 findings that matter most for the decision, drawn from: pay (REQUIRED
+  whenever a pay fact exists), whether hiring is concentrated in one employer or spread across many, the most
   requested skills (if any), and the outlook. Use at least two different fact placeholders.
 - insights: 3-8 items. Each has a dimension (demand, compensation, skills or other), ONE sentence
   and fact_ids listing every fact the sentence uses, main fact first. Each insight must state a FINDING
@@ -239,8 +239,11 @@ OUTPUT (BriefDraft):
   Employer concentration, spread and seniority belong to the demand dimension.
 - rationale: why this job title and these lead skills. Cite at least TWO specific facts (pay, the top skills,
   employer concentration or spread), not only counts.
-- outlook_reason: ONE plain-English sentence a non-analyst understands, for example "With many openings
-  and many employers hiring, companies are competing for the same people". No jargon such as "signals",
+- outlook_reason: ONE plain-English sentence that explains the GIVEN rating (Favourable = hiring should be
+  relatively straightforward; Competitive = many openings and employers compete for the same candidates;
+  Hard to fill = scarce, mostly senior profile). Never contradict the rating. A non-analyst must
+  understand it, for example (Competitive) "With many openings and many employers hiring, companies are
+  competing for the same people". No jargon such as "signals",
   "proxy", "demand-side" or "facts".
 
 NUMBERS: write every number ONLY as a placeholder like {F3}; Python replaces it with the value, units and

@@ -50,7 +50,8 @@ def validate_brief(state):
     errors: list[str] = list(state.get("validation_errors") or [])
     source_note = None
     if draft is not None:
-        errors = briefing.validate_draft(draft, state["facts"], state["request"], state.get("skill_counts", {}))
+        errors = briefing.validate_draft(draft, state["facts"], state["request"], state.get("skill_counts", {}),
+                                          rating=state["outlook"].rating)
         if not errors:
             return {"brief": _assemble(draft, state, None), "validation_errors": [], "llm_models": llm.models_summary()}
         if attempts < TOTAL_ATTEMPTS:
