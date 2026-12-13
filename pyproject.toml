@@ -11,7 +11,7 @@ dependencies = [
     "langgraph>=1.0",
     "langchain>=1.0",
     "langchain-google-genai",
-    "langchain-anthropic",  # kept so switching provider is a one-line change in config.py
+    "langchain-groq",
     "langgraph-checkpoint-sqlite",
     "pydantic>=2",
     "httpx",
