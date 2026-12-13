@@ -147,7 +147,11 @@ def _agent_reply(messages) -> AIMessage:
 def _extraction(messages) -> ExtractionBatch:
     """A strict stand-in for the model: it accepts a posting only if its title is the target role or in its family."""
     role = re.search(r"Target role: (.*)", _human(messages)).group(1).strip()
-    strict = lambda title: classify_title(title, role) == "keep"      # noqa: E731
+    generic = {"developer", "engineer", "analyst", "manager", "scientist", "specialist"}
+    keys = [w for w in role.lower().split() if w not in generic and len(w) > 2]
+
+    def strict(title: str) -> bool:
+        return classify_title(title, role) == "keep" or any(k in title.lower() for k in keys)
     out = []
     for pid, title, excerpt in _POSTING.findall(_human(messages)):
         text = f"{title} {excerpt}"

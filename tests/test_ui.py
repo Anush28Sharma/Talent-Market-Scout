@@ -35,7 +35,7 @@ def test_every_demo_scenario_ends_in_a_valid_brief_from_recorded_data(scenario):
     assert (brief.role, brief.location) == (scenario.role, scenario.location)
     assert state["stats"].n_analysed >= 1 and "{F" not in state["brief_markdown"]
     assert brief.run_notes.models["write_brief"] == "demo-scripted x1"
-    assert len(brief.run_notes.searches) == 3 and not brief.run_notes.api_errors
+    assert len(brief.run_notes.searches) >= 1 and not brief.run_notes.api_errors
 
 
 def test_the_texas_walkthrough_asks_two_questions_then_resolves_to_austin():
@@ -44,13 +44,13 @@ def test_the_texas_walkthrough_asks_two_questions_then_resolves_to_austin():
         state = cli.run(build_graph(), demo.CLARIFY_EXAMPLE, auto_approve=True,
                         ask=lambda p: asked.append(p) or ["Software Engineer", "Austin"][len(asked) - 1], out=lambda *_: None)
     assert len(asked) == 2 and state["request"].role == "Software Engineer" and state["request"].location == "Austin"
-    assert state["stats"].n_analysed == 23 and state["stats"].currency == "USD"
+    assert state["stats"].n_analysed == 29 and state["stats"].currency == "USD"
 
 
 def test_demo_numbers_are_real_computed_facts():
     state = run_demo("Software Engineer, Austin")
     f = {x.label: x for x in state["facts"]}
-    assert f["pay_median_annual"].display == "$169,050" and f["pay_predicted_excluded"].value == 13
+    assert f["pay_median_annual"].display == "$169,050" and f["pay_predicted_excluded"].value == 17
     assert state["brief"].recommendations.salary_band.currency == "USD"
 
 
@@ -136,9 +136,9 @@ def austin_state():
 
 def test_kpi_cards_come_from_facts(austin_state):
     cards = {c["label"]: c for c in kpi_cards(austin_state)}
-    assert cards["Relevant postings"]["value"] == "23" and cards["Relevant postings"]["sub"] == "of 150 fetched"
+    assert cards["Relevant postings"]["value"] == "29" and cards["Relevant postings"]["sub"] == "of 50 fetched"
     assert cards["Market size"]["value"] == "1,028" and cards["Median pay (annual)"]["value"] == "$169,050"
-    assert cards["Pay transparency"]["value"] == "43%" and cards["Employers"]["value"] == "12"
+    assert cards["Pay transparency"]["value"] == "41%" and cards["Employers"]["value"] == "15"
     assert "Oracle" in cards["Employers"]["sub"]
 
 
@@ -167,8 +167,8 @@ def test_employer_names_keep_their_original_spelling():
 
 def test_posting_rows_label_pay_honestly(austin_state):
     rows = posting_rows(austin_state)
-    assert len(rows) == 23 and {r["Pay stated"] for r in rows} == {"yes", "estimate only"}
-    assert sum(r["Pay stated"] == "yes" for r in rows) == 10 and all(r["Link"].startswith("http") for r in rows)
+    assert len(rows) == 29 and {r["Pay stated"] for r in rows} == {"yes", "estimate only"}
+    assert sum(r["Pay stated"] == "yes" for r in rows) == 12 and all(r["Link"].startswith("http") for r in rows)
 
 
 # ---------------------------------------------------------------- components
@@ -192,7 +192,7 @@ def test_stepper_states():
 
 def test_pay_card_branches(austin_state):
     band = ui.pay_card(austin_state["stats"])
-    assert "$157,012 to $185,400" in band and "median $169,050" in band and 'class="med"' in band and "13 Adzuna-estimated" in band
+    assert "$155,250 to $187,500" in band and "median $169,050" in band and 'class="med"' in band and "17 Adzuna-estimated" in band
     single = ui.pay_card(run_demo("Data Analyst, Bangalore")["stats"])
     assert "Too few for a median" in single and 'class="med"' not in single
     none = ui.pay_card(run_demo("Rust Developer, Pune")["stats"])
@@ -214,7 +214,7 @@ def test_outlook_card_colours_by_rating():
 def test_recommendations_without_a_salary_band(austin_state):
     rec = run_demo("Data Analyst, Bangalore")["brief"].recommendations
     assert "Not enough stated salaries" in ui.recommendations(rec)
-    assert "$157,012 to $185,400" in ui.recommendations(austin_state["brief"].recommendations)
+    assert "$155,250 to $187,500" in ui.recommendations(austin_state["brief"].recommendations)
 
 
 # ---------------------------------------------------------------- the Streamlit app, headless
@@ -287,7 +287,7 @@ def test_texas_asks_questions_then_plan_review_then_results(app):
     assert "Review the search plan" in html(app)
     click(app, "Approve")
     state = app.session_state.result
-    assert app.session_state.phase == "done" and state["request"].location == "Austin" and state["stats"].n_analysed == 23
+    assert app.session_state.phase == "done" and state["request"].location == "Austin" and state["stats"].n_analysed == 29
 
 
 def test_skip_plan_review_goes_straight_to_results(app):

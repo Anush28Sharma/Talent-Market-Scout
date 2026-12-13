@@ -129,7 +129,7 @@ def employer_rows(state) -> list[dict]:
 
 
 def posting_rows(state) -> list[dict]:
-    """Evidence table: the relevant postings with what was extracted from each."""
+    """Evidence table: the analysed postings with what was extracted from each."""
     extractions = {e.posting_id: e for e in state.get("extractions", [])}
     counted: dict[str, list[str]] = {}
     for skill, ids in state.get("skill_counts", {}).items():
@@ -138,6 +138,8 @@ def posting_rows(state) -> list[dict]:
     rows = []
     for p in state.get("postings", []):
         e = extractions.get(p.id)
+        if e is not None and not e.is_relevant:
+            continue                                   # the model's relevance check removed it: not part of the analysis
         rows.append({
             "Title": p.title, "Company": p.company, "Location": p.location,
             "Pay stated": "yes" if p.salary_disclosed else ("estimate only" if p.salary_is_predicted == "1" and p.salary_min else "no"),

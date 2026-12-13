@@ -237,9 +237,9 @@ def template_draft(facts: list[Fact], request: ParsedRequest, outlook, skill_cou
                       "so hiring leans heavily on one employer."))
     elif "employer_spread" in f and distinct:
         insights.append(InsightDraft(
-            dimension="demand", fact_ids=[f["employer_spread"], p1],
-            statement=f"Hiring is spread across many employers: nearly every one of the {{{p1}}} roles comes from a "
-                      f"different company ({{{f['employer_spread']}}} employers per role)."))
+            dimension="demand", fact_ids=[f["employer_spread"], distinct[0], p1],
+            statement=f"Hiring is spread across many employers: {{{distinct[0]}}} different companies posted the "
+                      f"{{{p1}}} analysed roles, so no single employer dominates."))
     elif name and count:
         insights.append(InsightDraft(
             dimension="demand", fact_ids=[name[0], count[0]],
@@ -264,6 +264,10 @@ def template_draft(facts: list[Fact], request: ParsedRequest, outlook, skill_cou
             text += f" Only {{{share_pay[0]}}} of postings state pay."
         insights.append(InsightDraft(dimension="compensation", fact_ids=ref("pay_median_annual", "pay_band_annual", "pay_disclosure_share"),
                                      statement=text))
+    elif "pay_min_annual" in f and value.get("pay_min_annual") == value.get("pay_max_annual"):
+        insights.append(InsightDraft(
+            dimension="compensation", fact_ids=ref("pay_min_annual"),
+            statement=f"Only one posting states usable pay, at {{{f['pay_min_annual']}}} a year, so there is no pay range to report."))
     elif "pay_min_annual" in f:
         insights.append(InsightDraft(
             dimension="compensation", fact_ids=ref("pay_min_annual", "pay_max_annual"),

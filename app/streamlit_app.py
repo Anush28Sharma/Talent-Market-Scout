@@ -267,11 +267,11 @@ def results(state):
         st.markdown(ui.section("Market shape"), unsafe_allow_html=True)
         chips = []
         if "share_posted_7d" in f:
-            chips.append(f"Posted in the last 7 days: {f['share_posted_7d'].display} (upper bound)")
+            chips.append(f"Posted in the last 7 days: {f['share_posted_7d'].display} (whole market fetched)")
         if "top5_employer_share" in f:
             chips.append(f"Top 5 employers: {f['top5_employer_share'].display} of postings")
         chips += [f"{k.replace('_', ' ')}: {v}" for k, v in stats.contract_mix.items() if k != "unknown"]
-        if stats.senior_share is not None:
+        if "senior_share" in f:
             chips.append(f"Senior roles: {f['senior_share'].display} (where seniority is stated)")
         st.markdown(ui.card("", "", f'<div class="chips">{money_chip_row(chips) or "No further breakdown available."}</div>'
                             '<div style="color:var(--dim);font-size:.8rem;margin-top:.8rem">Postings are fetched newest first, '

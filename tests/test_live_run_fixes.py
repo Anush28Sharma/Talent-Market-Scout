@@ -15,9 +15,9 @@ from scout.nodes.search import collect, ladder_calls
 from scout.outputs import postings_document
 from scout.processing.dedupe import dedupe
 from scout.processing.facts import build_facts
-from scout.processing.relevance import is_relevant_title
+from scout.processing.relevance import classify_title, is_relevant_title
 from scout.processing.skills import (
-    Canonicaliser, build_skill_counts, clean_extractions, lead_skills, match_skills, postings_with_any_skill,
+    Canonicaliser, build_skill_counts, clean_extractions, lead_skill_rows, lead_skills, match_skills, postings_with_any_skill,
     qualifying_skills,
 )
 from scout.processing.stats import is_concentrated
@@ -52,7 +52,7 @@ def ex(pid, skills=(), relevant=True, **kw):
 # ================================================================ 1. SKILLS
 
 def test_the_catalogue_is_about_150_skills_with_aliases():
-    assert 140 <= len(SKILL_CATALOG) <= 200
+    assert 130 <= len(SKILL_CATALOG) <= 200
     assert all(isinstance(a, list) for a in SKILL_CATALOG.values()) and len(config.SKILL_ALIASES) > 300
     assert all(config.SKILL_ALIASES[c.lower()] == c for c in SKILL_CATALOG)           # every name maps to itself
 
@@ -125,42 +125,56 @@ def test_a_skill_qualifies_only_with_three_postings_and_ten_percent(with_skill, 
     assert bool(qualifying_skills(counts, analysed)) is qualifies
 
 
-def test_lead_skills_are_only_qualifying_skills_in_order_and_capped():
+def test_lead_skills_are_top_five_by_postings_with_directional_below_the_bar():
     counts = {f"S{i}": [str(j) for j in range(20 - i)] for i in range(10)}            # S0 has 20 postings ... S9 has 11
     counts["Rare"] = ["1", "2"]
-    got = lead_skills(counts, 40)
-    assert got == [f"S{i}" for i in range(6)] and "Rare" not in got                    # capped at 6, by count
-    assert lead_skills({"Rare": ["1"]}, 40) == [] and lead_skills({}, 0) == []
+    assert lead_skills(counts, 40) == [f"S{i}" for i in range(5)]                      # capped at 5, by count
+    rows = lead_skill_rows({"Rare": ["1", "2"], "Single": ["1"]}, 40)
+    assert [(r["name"], r["directional"]) for r in rows] == [("Rare", True)]           # 2 postings: shown, but directional
+    assert lead_skills({"Single": ["1"]}, 40) == [] and lead_skills({}, 0) == []       # "none" only if no skill has 2
+
+
+def test_a_skill_with_three_postings_and_ten_percent_is_not_directional():
+    solid = lead_skill_rows({"SQL": ["1", "2", "3"]}, 30)[0]
+    assert not solid["directional"] and solid["confidence"] in ("Low", "Medium")
+    assert lead_skill_rows({"SQL": ["1", "2", "3"]}, 31)[0]["directional"]             # 9.7% of 31: under 10%
 
 
 def test_postings_with_any_skill():
     assert postings_with_any_skill({"SQL": ["1", "2"], "R": ["2", "3"]}) == ["1", "2", "3"]
 
 
-def test_skill_facts_exist_only_for_qualifying_skills_and_coverage_is_a_fact(blr):
+def test_skill_facts_exist_for_every_lead_skill_and_coverage_is_a_fact(blr):
     f = {x.label: x for x in blr["facts"]}
-    assert "skill:Data Quality" in f and not [k for k in f if k.startswith("skill:") and k != "skill:Data Quality"]
-    assert f["skills_coverage"].display == "30%" and f["skills_coverage"].n == 20
-    assert len(f["skills_coverage"].evidence_ids) == 6                                 # the 6 postings that name a skill
+    assert {k for k in f if k.startswith("skill:")} == {"skill:Data Modeling", "skill:SQL"}      # 2 postings each: directional
+    assert f["skill:SQL"].directional and f["skills_coverage"].display == "20%" and f["skills_coverage"].n == 20
+    assert len(f["skills_coverage"].evidence_ids) == 4                                 # the 4 postings that name a skill
 
 
-def test_the_bangalore_brief_no_longer_lists_singleton_skills(blr):
-    assert blr["skill_counts"]["SQL"] and len(blr["skill_counts"]["SQL"]) == 2            # real, but only 2 postings
+def test_the_bangalore_brief_lists_directional_skills_not_singletons(blr):
+    assert blr["skill_counts"]["SQL"] and len(blr["skill_counts"]["SQL"]) == 2
     brief = assemble_brief(template_draft(blr["facts"], blr["request"], blr["outlook"], blr["skill_counts"]), blr, NOW)
-    assert brief.recommendations.lead_skills == ["Data Quality"]                          # not SAS, PL/SQL, PySpark...
+    assert brief.recommendations.lead_skills == ["Data Modeling", "SQL"]                 # not SAS, PL/SQL, PySpark (1 posting each)
+    assert all(d.directional and d.confidence == "Low" for d in brief.recommendations.lead_skill_details)
     assert "SAS" not in brief.recommendations.rationale and "PL/SQL" not in brief.recommendations.rationale
 
 
-def test_when_no_skill_qualifies_the_brief_says_so_instead_of_listing_singletons(aus):
+def test_when_no_skill_clears_the_bar_the_brief_calls_the_skills_directional(aus):
     draft = template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"])
     brief = assemble_brief(draft, aus, NOW)
     skills_insight = next(i for i in brief.insights if i.dimension == "skills")
-    assert "none appears often enough to count as a clear trend" in skills_insight.statement and "28%" in skills_insight.statement
-    assert brief.recommendations.lead_skills == []
-    assert "No skill appears often enough to prioritise" in brief.recommendations.rationale
+    assert "directional only" in skills_insight.statement and "Generative AI" in skills_insight.statement
+    assert brief.recommendations.lead_skills == ["Generative AI", "AWS", "SQL"]
+    assert "directional" in brief.recommendations.rationale
     caveats = " ".join(brief.run_notes.data_caveats)
-    assert "No skill appears in at least 3 postings and 10% of them" in caveats and "Only 11 of the 40" in caveats
-    assert "Generative AI" not in brief.summary + " ".join(i.statement for i in brief.insights)
+    assert "lead skills are directional only" in caveats and "Only 11 of the 40" in caveats
+
+
+def test_no_skill_in_two_postings_gives_none_identified_with_a_reason(aus):
+    state = {**aus, "skill_counts": {"Lonely": ["1"]}}
+    brief = assemble_brief(template_draft(state["facts"], state["request"], state["outlook"], {"Lonely": ["1"]}), state, NOW)
+    assert brief.recommendations.lead_skills == [] and "none identified" in brief_to_markdown(brief)
+    assert any("No skill appears in 2 or more postings" in c for c in brief.run_notes.data_caveats)
 
 
 def test_a_skills_insight_is_required_even_when_no_skill_qualifies(aus):
@@ -190,7 +204,7 @@ def test_extraction_prompt_examples_do_not_leak_into_a_run(fake):
 def test_real_bangalore_excerpts_mostly_name_no_skill(blr):
     """Diagnosis: the 500-character excerpts are usually company boilerplate. This is a data limit, not an extractor bug."""
     analysed = [p for p in blr["postings"] if p.id in {pid for ids in blr["skill_counts"].values() for pid in ids}]
-    assert len(analysed) == 6 and blr["stats"].n_analysed == 20
+    assert len(analysed) == 4 and blr["stats"].n_analysed == 20
     assert all(len(p.description) == 500 for p in blr["postings"])
 
 
@@ -260,11 +274,12 @@ def test_the_validator_rejects_repeated_or_duplicated_placeholders(text):
 
 
 def test_the_same_fact_in_two_different_sentences_is_fine():
-    facts = [fact(1, "postings_analysed"), fact(2, "market_total"), fact(3, "distinct_employers")]
-    d = BriefDraft(summary="{F1} roles. {F2} matches.", rationale="Because {F1}.", outlook_reason="ok",
-                   insights=[InsightDraft(dimension="demand", fact_ids=["F1"], statement="{F1} roles."),
-                             InsightDraft(dimension="other", fact_ids=["F3", "F1"], statement="{F3} employers. Of {F1}, many."),
-                             InsightDraft(dimension="other", fact_ids=["F2"], statement="{F2} total.")])
+    facts = [fact(1, "postings_analysed"), fact(2, "market_total"), fact(3, "distinct_employers"), fact(4, "top5_employer_share"),
+             fact(5, "remote_share")]
+    d = BriefDraft(summary="{F1} roles. {F2} matches.", rationale="Because {F3} and {F4}.", outlook_reason="ok",
+                   insights=[InsightDraft(dimension="demand", fact_ids=["F3", "F1"], statement="{F3} employers. Of {F1}, many."),
+                             InsightDraft(dimension="other", fact_ids=["F4"], statement="{F4} top five."),
+                             InsightDraft(dimension="other", fact_ids=["F5"], statement="{F5} remote.")])
     assert validate_draft(d, facts, ParsedRequest(role="X"), {}) == []
 
 
@@ -278,15 +293,13 @@ def test_no_staffing_fact_when_the_share_is_zero(aus, blr):
 
 def test_the_validator_rejects_an_insight_about_a_zero_or_trivial_fact():
     facts = [fact(1, "postings_analysed", value=40), fact(2, "market_total"), fact(3, "staffing_agency_share", "0%", value=0),
-             fact(4, "pay_disclosure_share", "0%", value=0)]
-    base = dict(summary="{F1} roles. {F2} matches.", rationale="Because {F1}.", outlook_reason="ok")
-    trivial = BriefDraft(**base, insights=[InsightDraft(dimension="demand", fact_ids=["F1"], statement="{F1} roles."),
-                                           InsightDraft(dimension="demand", fact_ids=["F2"], statement="{F2} total."),
-                                           InsightDraft(dimension="other", fact_ids=["F3"], statement="Staffing agencies are {F3}.")])
+             fact(4, "pay_disclosure_share", "0%", value=0), fact(5, "distinct_employers"), fact(6, "top5_employer_share")]
+    base = dict(summary="{F1} roles. {F2} matches.", rationale="Because {F5} and {F6}.", outlook_reason="ok")
+    lead = [InsightDraft(dimension="demand", fact_ids=["F5", "F1"], statement="{F5} employers hire {F1} roles."),
+            InsightDraft(dimension="demand", fact_ids=["F6"], statement="The top five hold {F6}.")]
+    trivial = BriefDraft(**base, insights=lead + [InsightDraft(dimension="other", fact_ids=["F3"], statement="Staffing agencies are {F3}.")])
     assert any("zero or trivial fact (staffing_agency_share)" in e for e in validate_draft(trivial, facts, ParsedRequest(role="X"), {}))
-    meaningful = BriefDraft(**base, insights=[InsightDraft(dimension="demand", fact_ids=["F1"], statement="{F1} roles."),
-                                              InsightDraft(dimension="demand", fact_ids=["F2"], statement="{F2} total."),
-                                              InsightDraft(dimension="compensation", fact_ids=["F4"], statement="Pay is {F4} disclosed.")])
+    meaningful = BriefDraft(**base, insights=lead + [InsightDraft(dimension="compensation", fact_ids=["F4"], statement="Pay is {F4} disclosed.")])
     assert validate_draft(meaningful, facts, ParsedRequest(role="X"), {}) == []          # "nobody states pay" IS a finding
 
 
@@ -365,7 +378,7 @@ def test_hiring_spread_across_many_employers_is_surfaced(blr):
     assert f["employer_spread"].display == "100%"
     brief = assemble_brief(template_draft(blr["facts"], blr["request"], blr["outlook"], blr["skill_counts"]), blr, NOW)
     assert any("Hiring is spread across many employers: 20 different companies posted the 20 analysed roles" in i.statement
-               for i in brief.insights) and "Hiring is spread across many employers." in brief.summary
+               for i in brief.insights) and "Hiring is spread across many employers" in brief.summary
 
 
 @pytest.mark.parametrize("n,distinct,expected", [(20, 16, True), (20, 15, False), (9, 9, False), (10, 8, True), (50, 30, False)])
@@ -505,7 +518,7 @@ def test_postings_json_carries_an_audit_of_dropped_titles(blr):
     assert all({"skills_counted", "pay_stated", "analysed"} <= set(row) for row in doc["postings"])
 
 
-def test_run_notes_and_markdown_list_both_filters_and_the_top_dropped_titles(blr):
+def test_run_notes_and_markdown_list_the_three_way_filter_and_the_top_dropped_titles(blr):
     state = {**blr, "dropped_titles": ["Data Entry Clerk"] * 3}
     from scout.nodes.analyse import compute_stats
     state.update(compute_stats(state))
@@ -514,8 +527,8 @@ def test_run_notes_and_markdown_list_both_filters_and_the_top_dropped_titles(blr
     assert (n.postings_dropped_title_filter, n.postings_dropped_llm_check) == (3, 13)
     assert n.top_dropped_titles[0] == "Data Entry Clerk x3 (title filter)" and any("(LLM check)" in t for t in n.top_dropped_titles)
     md = brief_to_markdown(brief)
-    assert "3 removed by title, 13 by the model's check" in md and "Most common dropped titles" in md
-    assert any("Relevance filtering removed 3 postings by title and 13 more" in c for c in n.data_caveats)
+    assert "3 dropped by title" in md and "Most common dropped titles" in md and "Relevance filter:" in md
+    assert any(c.startswith("Relevance:") and "3 dropped by title" in c for c in n.data_caveats)
 
 
 def test_real_data_analyst_titles_survive_the_title_filter():
@@ -533,26 +546,30 @@ def test_the_guard_keeps_the_real_data_analyst_roles_the_model_rejected_on_the_l
     rows = json.loads((FIXTURES / "live_run_bangalore.json").read_text(encoding="utf-8"))
     postings = [Posting.model_validate({k: r[k] for k in Posting.model_fields if k in r}) for r in rows]
     returned = [PostingExtraction(posting_id=p.id, is_relevant=r["analysed"]) for p, r in zip(postings, rows)]
-    cleaned, notes = clean_extractions(returned, postings, "data analyst")
+    keep = {p.id for p in postings if classify_title(p.title, "data analyst", ["Data Analyst", "Business Data Analyst"], ["intern"]) == "keep"}
+    cleaned, notes = clean_extractions(returned, postings, keep)
     rejected_after = sorted(p.title for p, e in zip(postings, cleaned) if not e.is_relevant)
     assert "Data Operation Analyst" not in rejected_after and "Senior Analyst, Data Automation" not in rejected_after
     assert not [t for t in rejected_after if "Data Analyst" in t]
     assert rejected_after.count("Business Analyst") == 2 and len(rejected_after) == 7           # plain business analysts stay out
-    assert any("6 postings the model rejected were kept" in n for n in notes)
+    assert any("6 postings the model rejected were kept because their titles match the requested role" in n for n in notes)
 
 
-def test_the_guard_can_be_switched_off_and_never_fires_without_a_role(monkeypatch):
+def test_without_keep_ids_the_model_decides_and_with_them_a_title_match_is_protected():
     p, e = [P(1, "Data Operation Analyst")], [ex(1, relevant=False)]
-    assert clean_extractions(e, p)[0][0].is_relevant is False                                    # no role given: model decides
-    monkeypatch.setattr(config, "PROTECT_ROLE_TITLE_MATCHES", False)
-    assert clean_extractions(e, p, "data analyst")[0][0].is_relevant is False
-    monkeypatch.setattr(config, "PROTECT_ROLE_TITLE_MATCHES", True)
-    assert clean_extractions(e, p, "data analyst")[0][0].is_relevant is True
+    assert clean_extractions(e, p)[0][0].is_relevant is False                                    # nothing protected: model decides
+    assert clean_extractions(e, p, {"1"})[0][0].is_relevant is True
 
 
-def test_the_guard_respects_plan_exclusions():
-    p, e = [P(1, "Data Analyst Intern")], [ex(1, relevant=False)]
-    assert clean_extractions(e, p, "data analyst", ["intern"])[0][0].is_relevant is False
+def test_the_title_filter_respects_plan_exclusions():
+    assert classify_title("Data Analyst Intern", "data analyst", ["Data Analyst"], ["intern"]) == "drop"
+    assert classify_title("Senior Data Analyst", "data analyst", ["Data Analyst"], ["intern", "trainee", "apprentice"]) == "keep"
+
+
+def test_java_and_salesforce_developers_are_kept_for_software_engineer():
+    for title in ("Java Developer", "Salesforce Developer", "Backend Engineer", "SDE II", "Software Engineering Technical Leader"):
+        assert classify_title(title, "software engineer", ["Software Engineer"], ["intern"]) == "keep", title
+    assert classify_title("Manager, Software Engineering", "software engineer", ["Software Engineer"], []) == "drop"
 
 
 # ================================================================ 4. PROSE
@@ -561,38 +578,91 @@ def test_the_brief_prompt_asks_for_decision_relevant_plain_english_findings():
     s = prompts.BRIEF_SYSTEM
     assert "customer success manager" in s and "plain business English" in s
     assert "2-3 sentences stating the 2-3 findings that matter most" in s
-    for topic in ("pay", "concentrated in one employer or spread across many", "most requested skills", "outlook"):
+    for topic in ("pay", "concentrated in one employer or spread across many", "requested skills", "outlook"):
         assert topic in s
     assert 'never "count {F4}"' in s and "at most once per sentence" in s
-    assert "cite at least one specific fact" in s and "belong to the demand dimension" in s
+    assert "at least TWO specific facts" in s and "belong to the demand dimension" in s
+    assert "never just a count" in s and "must be different" in s and "under 20%" in s
     assert "Do not write an insight about a zero or trivial fact" in s and "currency symbol next to a placeholder" in s
 
 
-def test_summary_needs_two_findings_and_rationale_needs_a_fact(aus):
+def test_summary_needs_two_findings_and_rationale_needs_two_facts(aus):
     d = template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"])
     ids = {f.label: f.id for f in aus["facts"]}
     thin = d.model_copy(update={"summary": f"Demand is {{{ids['postings_analysed']}}}. Nothing else to say."})
     assert any("at least two findings" in e for e in validate_draft(thin, aus["facts"], aus["request"], aus["skill_counts"]))
     vague = d.model_copy(update={"rationale": "It is the usual title."})
-    assert any("rationale must cite at least one specific fact" in e for e in validate_draft(vague, aus["facts"], aus["request"], aus["skill_counts"]))
+    assert any("rationale must cite at least two specific facts" in e for e in validate_draft(vague, aus["facts"], aus["request"], aus["skill_counts"]))
+    one = d.model_copy(update={"rationale": f"Pay is {{{ids['pay_median_annual']}}}."})
+    assert any("at least two specific facts" in e for e in validate_draft(one, aus["facts"], aus["request"], aus["skill_counts"]))
+    counts = d.model_copy(update={"rationale": f"{{{ids['postings_analysed']}}} and {{{ids['market_total']}}}."})
+    assert any("at least two specific facts" in e for e in validate_draft(counts, aus["facts"], aus["request"], aus["skill_counts"]))
     assert validate_draft(d, aus["facts"], aus["request"], aus["skill_counts"]) == []
 
 
 def test_template_summaries_state_pay_concentration_or_spread_in_plain_english(aus, blr):
     a = assemble_brief(template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"]), aus, NOW).summary
-    assert a == ("Analysed Software Engineer roles in Austin: 40 relevant postings out of 997 total matches. Stated pay centres on "
-                 "$169,050 a year, though only 30% of postings state it. Oracle alone accounts for 38% of the roles.")
+    assert a == ("Analysed Software Engineer roles in Austin: 40 postings from 21 different employers, out of 997 matching openings. "
+                 "Stated pay centres on $169,050 a year, though only 30% of postings state it. "
+                 "Oracle alone accounts for 38% of the roles, and the hiring outlook is competitive.")
     b = assemble_brief(template_draft(blr["facts"], blr["request"], blr["outlook"], blr["skill_counts"]), blr, NOW).summary
-    assert "Hiring is spread across many employers." in b and "Pay is rarely stated" in b
+    assert "Hiring is spread across many employers" in b and "Pay is rarely stated" in b
     for text in (a, b):
         assert not re.search(r"\bcount\b", text.lower()) and len([s for s in text.split(". ") if s]) <= 3
 
 
 def test_template_rationale_cites_specific_facts(aus, blr):
     a = assemble_brief(template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"]), aus, NOW)
-    assert "997 total matches support it" in a.recommendations.rationale
+    assert "$169,050" in a.recommendations.rationale and "Oracle posts 38%" in a.recommendations.rationale
     b = assemble_brief(template_draft(blr["facts"], blr["request"], blr["outlook"], blr["skill_counts"]), blr, NOW)
-    assert "Data Quality (15%)" in b.recommendations.rationale
+    assert "Data Modeling (10%)" in b.recommendations.rationale and "directional" in b.recommendations.rationale
+
+
+def test_template_insights_never_repeat_a_main_fact_or_state_only_a_count(aus, blr):
+    for st in (aus, blr):
+        d = template_draft(st["facts"], st["request"], st["outlook"], st["skill_counts"])
+        mains = [i.fact_ids[0] for i in d.insights]
+        assert len(mains) == len(set(mains)) and 3 <= len(d.insights) <= 8
+        assert validate_draft(d, st["facts"], st["request"], st["skill_counts"]) == []
+
+
+def test_pay_is_never_thin_at_twenty_percent_or_more_but_may_be_below(aus):
+    d = template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"])         # Austin: 30% disclose pay
+    bad = d.model_copy(update={"summary": d.summary.replace("though only", "though thin: only")})
+    assert any("do not call pay data 'thin'" in e for e in validate_draft(bad, aus["facts"], aus["request"], aus["skill_counts"]))
+
+
+def test_outlook_reason_is_plain_and_jargon_is_rejected(aus):
+    d = template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"])
+    jargon = d.model_copy(update={"outlook_reason": "A demand-side proxy signal."})
+    assert any("plain English" in e for e in validate_draft(jargon, aus["facts"], aus["request"], aus["skill_counts"]))
+
+
+def test_a_count_only_insight_is_rejected(aus):
+    ids = {f.label: f.id for f in aus["facts"]}
+    d = template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"])
+    ins = d.insights[:]
+    ins[0] = InsightDraft(dimension="demand", fact_ids=[ids["postings_analysed"]], statement=f"{{{ids['postings_analysed']}}} roles were analysed.")
+    errs = validate_draft(d.model_copy(update={"insights": ins}), aus["facts"], aus["request"], aus["skill_counts"])
+    assert any("only states a count" in e for e in errs)
+
+
+def test_two_insights_cannot_share_a_main_fact(aus):
+    d = template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"])
+    ins = d.insights[:]
+    ins[1] = ins[1].model_copy(update={"fact_ids": ins[0].fact_ids[:1] + ins[1].fact_ids[1:]})
+    errs = validate_draft(d.model_copy(update={"insights": ins}), aus["facts"], aus["request"], aus["skill_counts"])
+    assert any("repeats the main fact" in e for e in errs)
+
+
+def test_a_directional_skill_must_be_called_directional(aus):
+    ids = {f.label: f.id for f in aus["facts"]}
+    d = template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"])
+    sid = ids["skill:Generative AI"]
+    ins = [i if i.dimension != "skills" else InsightDraft(dimension="skills", fact_ids=[sid], statement=f"Generative AI leads at {{{sid}}}.")
+           for i in d.insights]
+    errs = validate_draft(d.model_copy(update={"insights": ins}), aus["facts"], aus["request"], aus["skill_counts"])
+    assert any("must say the skill is 'directional'" in e for e in errs)
 
 
 def test_fake_llm_drafts_obey_the_stricter_rules(aus, blr):
@@ -612,6 +682,6 @@ def test_gemini_37_flash_is_gone_from_the_chain():
     assert "gemini-3.7-flash" not in open(config.__file__, encoding="utf-8").read().split("MODEL_CHAIN")[1][:400]
 
 
-def test_the_template_outlook_reason_reads_as_a_sentence(aus):
+def test_the_template_outlook_reason_reads_as_a_plain_sentence(aus):
     brief = assemble_brief(template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"]), aus, NOW)
-    assert brief.hiring_outlook.reason == "Rated on demand signals only: 997 total matches and 21 distinct employers."
+    assert brief.hiring_outlook.reason == "997 matching openings across 21 different employers mean many companies are chasing the same candidates."

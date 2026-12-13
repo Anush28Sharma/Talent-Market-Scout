@@ -175,11 +175,14 @@ Excerpts often begin with company boilerplate and may not name any skills at all
 OUTPUT RULES (return one entry per posting, using the id exactly as given):
 - is_relevant: true if the posting is for the target role OR a close variant doing the same kind of work
   (for Data Analyst: Senior Data Analyst, Data Operations Analyst, Analytics Analyst, Reporting Analyst).
+  Titles such as Java Developer or Salesforce Developer count for the target role Software Engineer.
   false for a different function (Business Analyst focused on requirements, Data Engineer, Data Scientist,
   Product or Marketing Analyst unless the target says so).
 - skills: EVERY tool, programming language, platform, database, framework or method that is explicitly
   named in the title or excerpt, e.g. SQL, PL/SQL, Python, SAS, PySpark, Power BI, Tableau, Excel, AWS,
   machine learning, data modelling. One short name per entry. Copy names as written.
+  Never list generic abilities or topics (communication, teamwork, problem solving, data quality, governance,
+  stakeholder or project management): they are not skills here.
 - seniority: junior, mid, senior or unknown, judged only from the title and text.
 - remote: true or false only if the text says so (remote / hybrid / on-site); otherwise null.
 
