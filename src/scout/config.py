@@ -92,3 +92,52 @@ SKILL_FUZZY_THRESHOLD = 92
 DEFAULT_TITLE_EXCLUSIONS = frozenset({
     "intern", "internship", "trainee", "trainer", "apprentice", "sales", "telecaller", "recruiter",
 })
+
+# ---------------------------------------------------------------- pay normalisation (PLAN section 6)
+# Adzuna reports pay in the country's own currency.
+COUNTRY_CURRENCY = {
+    "in": "INR", "us": "USD", "gb": "GBP", "au": "AUD", "ca": "CAD", "nz": "NZD", "sg": "SGD",
+    "at": "EUR", "be": "EUR", "de": "EUR", "es": "EUR", "fr": "EUR", "it": "EUR", "nl": "EUR",
+    "ch": "CHF", "pl": "PLN", "br": "BRL", "mx": "MXN", "za": "ZAR",
+}
+# Hours/days/weeks/months to a year.
+PERIOD_FACTORS = {"hourly": 2080, "daily": 260, "weekly": 52, "monthly": 12, "annual": 1}
+# Plausible ANNUAL pay per currency (low, high). Outside this the posting is dropped as an outlier
+# and counted. Rough bounds chosen to catch period mistakes, not to judge salaries.
+PLAUSIBLE_ANNUAL_PAY = {
+    "INR": (100_000, 50_000_000), "USD": (15_000, 1_500_000), "GBP": (10_000, 1_000_000),
+    "EUR": (10_000, 1_000_000), "AUD": (20_000, 1_000_000), "CAD": (20_000, 1_000_000),
+    "NZD": (20_000, 800_000), "SGD": (15_000, 1_000_000), "CHF": (30_000, 1_500_000),
+    "PLN": (20_000, 1_500_000), "BRL": (10_000, 2_000_000), "MXN": (30_000, 5_000_000),
+    "ZAR": (30_000, 5_000_000),
+}
+# When the text gives no period cue, guess from the magnitude: a figure BELOW the threshold is
+# read as that period. Heuristic and listed as an assumption (a monthly figure above its
+# threshold would be misread as annual). Currencies not listed are assumed annual.
+PERIOD_MAGNITUDE_RULES = {
+    "USD": ("hourly", 200), "GBP": ("hourly", 150), "EUR": ("hourly", 150), "AUD": ("hourly", 200),
+    "CAD": ("hourly", 200), "NZD": ("hourly", 200),
+    "INR": ("monthly", 150_000), "ZAR": ("monthly", 100_000), "MXN": ("monthly", 100_000),
+    "BRL": ("monthly", 30_000), "PLN": ("monthly", 40_000),
+}
+CURRENCY_SYMBOLS = {"INR": "₹", "USD": "$", "GBP": "£", "EUR": "€"}
+
+# ---------------------------------------------------------------- confidence + outlook (PLAN section 7)
+CONF_HIGH_N = 30            # n at which a sample median is reasonably stable
+CONF_MEDIUM_N = 10          # below this, one or two postings swing the result
+PAY_IQR_RATIO_MAX = 0.6     # IQR / median above this = pay is all over the place
+SKILL_SHARE_MIN = 0.25      # a skill share below this is noise, not a pattern
+TOP_EMPLOYER_MIN_POSTINGS = 3
+PAY_MIN_N_FOR_BAND = 4      # statistics.quantiles needs 4+ values; fewer = range only
+
+OUTLOOK_HARD_SENIOR_SHARE = 0.5
+OUTLOOK_HARD_MARKET_COUNT = 50
+OUTLOOK_HARD_VELOCITY_7D = 0.4
+OUTLOOK_COMPETITIVE_MARKET_COUNT = 200
+OUTLOOK_COMPETITIVE_EMPLOYERS = 20
+
+# ---------------------------------------------------------------- demand stats
+# Employer-name fragments that suggest a staffing agency or consultancy, so one recruiter posting
+# 15 ads does not look like one big employer. 'consult' also catches IT consultancies: it is a flag, not a verdict.
+STAFFING_KEYWORDS = ("consult", "staffing", "recruit", "solutions pvt", "manpower", "placement", "headhunt")
+TOP_EMPLOYERS_SHOWN = 5

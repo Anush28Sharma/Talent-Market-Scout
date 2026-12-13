@@ -117,30 +117,55 @@ class Fact(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)  # posting ids
 
 
-class MarketStats(BaseModel):
-    """Counts and aggregates from processing/. Filled by compute_stats."""
+class EmployerCount(BaseModel):
+    name: str                     # normalised employer name
+    count: int
+    staffing: bool = False        # looks like a staffing agency / consultancy
 
+
+class MarketStats(BaseModel):
+    """Counts and aggregates computed by processing/. Every brief number traces to one of these."""
+
+    # funnel
     n_fetched: int = 0
     n_deduped: int = 0
-    n_relevant: int = 0
-    n_analysed: int = 0
-    market_count: int | None = None
-    pay_disclosed: int = 0
+    n_relevant: int = 0           # passed the title filter
+    n_analysed: int = 0           # relevant AND not rejected by the LLM extraction check
+    market_count: int | None = None   # Adzuna's total matches for the primary query (loose matching)
+    # pay (employer-stated only; predicted salaries never count)
+    currency: str = ""
+    pay_disclosed: int = 0        # analysed postings with employer-stated pay
+    pay_disclosure: float | None = None   # pay_disclosed / n_analysed
     pay_predicted_excluded: int = 0
     pay_outliers_dropped: int = 0
+    pay_n: int = 0                # postings actually used in the pay statistics
     pay_median: float | None = None
     pay_q1: float | None = None
     pay_q3: float | None = None
+    pay_min: float | None = None
+    pay_max: float | None = None
+    # demand
+    n_dated: int = 0              # analysed postings with a usable posted date
+    velocity_7d: float | None = None      # share posted within 7 days
+    share_14d: float | None = None
+    median_age_days: float | None = None
     distinct_employers: int = 0
-    velocity_7d: float | None = None
-    senior_share: float | None = None
-    pay_disclosure: float | None = None
+    top_employers: list[EmployerCount] = Field(default_factory=list)
+    top5_concentration: float | None = None
+    staffing_share: float | None = None
+    # mix (from extractions when present; otherwise counted as unknown)
+    seniority_mix: dict[str, int] = Field(default_factory=dict)
+    n_seniority_known: int = 0
+    senior_share: float | None = None     # among postings with a known seniority
+    n_remote_known: int = 0
+    remote_share: float | None = None     # among postings where remote is stated
+    contract_mix: dict[str, int] = Field(default_factory=dict)
 
 
 class OutlookDecision(BaseModel):
     rating: Literal["Favourable", "Competitive", "Hard to fill"]
     signals: dict[str, float | int | None] = Field(default_factory=dict)
-    reason_facts: list[str] = Field(default_factory=list)
+    reason_fact_ids: list[str] = Field(default_factory=list)   # facts the one-line reason may cite
     confidence: Confidence = "Low"
 
 

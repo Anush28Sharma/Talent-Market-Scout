@@ -1,0 +1,137 @@
+"""Fact registry and money formatting (PLAN section 6).
+
+Every number the brief can mention is a Fact with an id (F1, F2, ...). The LLM only ever writes
+`{F3}`; Python substitutes `display`. Each fact carries the posting ids behind it (evidence) and
+a confidence tag. Pure Python; the clock is a parameter.
+"""
+from datetime import datetime
+
+from scout import config
+from scout.processing.confidence import confidence, employer_consistent, pay_consistent
+from scout.processing.dedupe import norm_company
+from scout.processing.salary import PaySummary
+from scout.processing.stats import is_staffing, parse_created
+from scout.schemas import Fact, MarketStats, Posting
+
+
+# ---------------------------------------------------------------- display formatting
+
+def _trim(x: float, decimals: int) -> str:
+    return f"{x:.{decimals}f}".rstrip("0").rstrip(".")
+
+
+def format_money(amount: float, currency: str) -> str:
+    """INR uses lakh/crore (Rs 12.5 L, Rs 1.25 Cr); $, pound and euro get symbols; other currencies use the code."""
+    if currency == "INR":
+        symbol = config.CURRENCY_SYMBOLS["INR"]
+        if amount >= 1e7:
+            return f"{symbol}{_trim(amount / 1e7, 2)} Cr"
+        if amount >= 1e5:
+            return f"{symbol}{_trim(amount / 1e5, 1)} L"
+        return f"{symbol}{round(amount):,}"
+    symbol = config.CURRENCY_SYMBOLS.get(currency)
+    return f"{symbol}{round(amount):,}" if symbol else f"{currency} {round(amount):,}"
+
+
+def format_pct(share: float) -> str:
+    return f"{round(share * 100)}%"
+
+
+# Outlook signal name -> fact label, so a rating can point at the facts behind it.
+SIGNAL_FACT_LABELS = {
+    "market_count": "market_total", "distinct_employers": "distinct_employers", "velocity_7d": "share_posted_7d",
+    "senior_share": "senior_share", "pay_disclosure": "pay_disclosure_share",
+}
+
+
+def signal_fact_ids(label_to_id: dict[str, str]) -> dict[str, str]:
+    return {sig: label_to_id[label] for sig, label in SIGNAL_FACT_LABELS.items() if label in label_to_id}
+
+
+# ---------------------------------------------------------------- the registry
+
+class _Registry:
+    def __init__(self) -> None:
+        self.facts: list[Fact] = []
+        self.ids: dict[str, str] = {}   # label -> id
+
+    def add(self, label, value, display, n=None, conf=None, evidence=None) -> None:
+        fact = Fact(id=f"F{len(self.facts) + 1}", label=label, value=value, display=display, n=n,
+                    confidence=conf, evidence_ids=list(evidence or []))
+        self.facts.append(fact)
+        self.ids[label] = fact.id
+
+
+def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, now: datetime) -> tuple[list[Fact], dict[str, str]]:
+    """Returns (facts in a stable order, label -> fact id). Facts for things that cannot be
+    computed (no postings, no pay, no dates) are simply not created: the brief can't cite them."""
+    r = _Registry()
+    n = stats.n_analysed
+    all_ids = [p.id for p in analysed]
+    cur = stats.currency
+
+    # demand
+    r.add("postings_analysed", n, str(n), n, confidence(n), all_ids)
+    if stats.market_count is not None:
+        r.add("market_total", stats.market_count, f"{stats.market_count:,}", n, confidence(n))
+    if n:
+        r.add("distinct_employers", stats.distinct_employers, str(stats.distinct_employers), n, confidence(n), all_ids)
+    if stats.top_employers:
+        top = stats.top_employers[0]
+        top_ids = [p.id for p in analysed if norm_company(p.company) == top.name]
+        r.add("top_employer", top.name, f"{top.name.title()} ({top.count} postings)", n,
+              confidence(n, employer_consistent(top.count)), top_ids)
+        in_top5 = {e.name for e in stats.top_employers}
+        r.add("top5_employer_share", stats.top5_concentration, format_pct(stats.top5_concentration), n,
+              confidence(n), [p.id for p in analysed if norm_company(p.company) in in_top5])
+    if stats.staffing_share is not None:
+        r.add("staffing_agency_share", stats.staffing_share, format_pct(stats.staffing_share), n, confidence(n),
+              [p.id for p in analysed if norm_company(p.company) and is_staffing(p.company)])
+
+    # recency
+    if stats.n_dated:
+        def within(days):
+            out = []
+            for p in analysed:
+                c = parse_created(p.created)
+                if c is not None and max((now - c).total_seconds() / 86400, 0.0) <= days:
+                    out.append(p.id)
+            return out
+        r.add("share_posted_7d", stats.velocity_7d, format_pct(stats.velocity_7d), stats.n_dated,
+              confidence(stats.n_dated), within(7))
+        r.add("share_posted_14d", stats.share_14d, format_pct(stats.share_14d), stats.n_dated,
+              confidence(stats.n_dated), within(14))
+        r.add("median_posting_age_days", stats.median_age_days, f"{_trim(stats.median_age_days, 1)} days",
+              stats.n_dated, confidence(stats.n_dated))
+
+    # pay: how many disclose, what was excluded
+    if stats.pay_disclosure is not None:
+        r.add("pay_disclosure_share", stats.pay_disclosure, format_pct(stats.pay_disclosure), n, confidence(n),
+              pay.stated_ids)
+        r.add("pay_stated_count", stats.pay_disclosed, str(stats.pay_disclosed), n, confidence(n), pay.stated_ids)
+    r.add("pay_predicted_excluded", stats.pay_predicted_excluded, str(stats.pay_predicted_excluded), n,
+          confidence(n), pay.predicted_ids)
+    if stats.pay_outliers_dropped:
+        r.add("pay_outliers_dropped", stats.pay_outliers_dropped, str(stats.pay_outliers_dropped), n,
+              confidence(n), pay.outlier_ids)
+
+    # pay: the numbers (employer-stated only)
+    if stats.pay_n >= config.PAY_MIN_N_FOR_BAND:
+        conf = confidence(stats.pay_n, pay_consistent(stats.pay_q1, stats.pay_median, stats.pay_q3))
+        r.add("pay_median_annual", stats.pay_median, format_money(stats.pay_median, cur), stats.pay_n, conf, pay.used_ids)
+        r.add("pay_q1_annual", stats.pay_q1, format_money(stats.pay_q1, cur), stats.pay_n, conf, pay.used_ids)
+        r.add("pay_q3_annual", stats.pay_q3, format_money(stats.pay_q3, cur), stats.pay_n, conf, pay.used_ids)
+        r.add("pay_band_annual", None, f"{format_money(stats.pay_q1, cur)} to {format_money(stats.pay_q3, cur)}",
+              stats.pay_n, conf, pay.used_ids)
+    elif stats.pay_n >= 1:   # fewer than 4: range only, always Low
+        r.add("pay_min_annual", stats.pay_min, format_money(stats.pay_min, cur), stats.pay_n, "Low", pay.used_ids)
+        r.add("pay_max_annual", stats.pay_max, format_money(stats.pay_max, cur), stats.pay_n, "Low", pay.used_ids)
+
+    # mix (only when LLM extractions provided it)
+    if stats.senior_share is not None:
+        r.add("senior_share", stats.senior_share, format_pct(stats.senior_share), stats.n_seniority_known,
+              confidence(stats.n_seniority_known))
+    if stats.remote_share is not None:
+        r.add("remote_share", stats.remote_share, format_pct(stats.remote_share), stats.n_remote_known,
+              confidence(stats.n_remote_known))
+    return r.facts, r.ids
