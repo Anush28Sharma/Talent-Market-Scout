@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "talent-market-scout"
+version = "0.1.0"
+description = "LangGraph agent: hiring request to evidence-backed market brief using Adzuna job data."
+requires-python = ">=3.11"
+dependencies = [
+    "langgraph>=1.0",
+    "langchain>=1.0",
+    "langchain-google-genai",
+    "langchain-anthropic",  # kept so switching provider is a one-line change in config.py
+    "langgraph-checkpoint-sqlite",
+    "pydantic>=2",
+    "httpx",
+    "tenacity",
+    "rapidfuzz",
+    "python-dotenv",
+    "streamlit",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "langgraph-cli[inmem]"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
