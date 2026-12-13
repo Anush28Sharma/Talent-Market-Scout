@@ -184,3 +184,96 @@ def test_cached_model_call_is_not_repeated(tmp_path):
         assert m.invoke("different prompt").content == "second"
     finally:
         set_llm_cache(None)
+
+
+# ---- fallback chain with real LangChain fake chat models (no network, no API keys used)
+
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.output_parsers import PydanticOutputParser
+
+
+class QuotaError(Exception):
+    pass
+
+
+def _fake_chat(replies, *, fail_with=None, log=None, name=""):
+    """A real chat model whose replies are scripted JSON strings (parsed by the real parser).
+    If fail_with is set, every call raises it instead, like a provider returning 429."""
+
+    class Fake(GenericFakeChatModel):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            if log is not None:
+                log.append(name)
+            if fail_with is not None:
+                raise fail_with
+            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+        def with_structured_output(self, schema, **kwargs):
+            return self | PydanticOutputParser(pydantic_object=schema)
+
+    return Fake(messages=iter([AIMessage(content=r) for r in replies]))
+
+
+def _install_chat_models(monkeypatch, models):
+    monkeypatch.setattr(llm, "init_chat_model", lambda name, **kw: models[name])
+
+
+GOOD_JSON = '{"role": "Nurse", "location": "Leeds"}'
+
+
+def test_simulated_429_moves_to_the_next_model_with_real_chat_models(monkeypatch):
+    log = []
+    quota = QuotaError("429 RESOURCE_EXHAUSTED: free tier requests per day limit exceeded")
+    models = {
+        "google_genai:gemini-3.5-flash-lite": _fake_chat([], fail_with=quota, log=log, name="lite"),
+        "google_genai:gemini-3.7-flash": _fake_chat([GOOD_JSON], log=log, name="flash37"),
+        "google_genai:gemini-3.6-flash": _fake_chat([GOOD_JSON], log=log, name="flash36"),
+        "groq:openai/gpt-oss-120b": _fake_chat([GOOD_JSON], log=log, name="groq"),
+    }
+    _install_chat_models(monkeypatch, models)
+
+    result = llm.run(ParsedRequest, [("human", "Nurse, Leeds")], node="intake")
+
+    assert result == ParsedRequest(role="Nurse", location="Leeds")   # parsed by the real parser
+    assert log == ["lite", "flash37"]       # 429 model tried exactly once, next model answered, rest untouched
+    assert llm.CALLS[0].model == "gemini-3.7-flash" and llm.CALLS[0].ok
+
+
+def test_429_on_every_google_model_ends_at_groq(monkeypatch):
+    log = []
+    quota = QuotaError("429 RESOURCE_EXHAUSTED")
+    models = {n: _fake_chat([], fail_with=quota, log=log, name=n.split(":")[1]) for n in config.MODEL_CHAIN[:3]}
+    models[config.MODEL_CHAIN[3]] = _fake_chat([GOOD_JSON], log=log, name="groq")
+    _install_chat_models(monkeypatch, models)
+
+    llm.run(ParsedRequest, [("human", "x")], node="n")
+
+    assert log == ["gemini-3.5-flash-lite", "gemini-3.7-flash", "gemini-3.6-flash", "groq"]
+    assert llm.CALLS[0].model == "openai/gpt-oss-120b"
+
+
+def test_unparseable_reply_is_retried_on_the_same_model_not_the_next(monkeypatch):
+    log = []
+    models = {n: _fake_chat(["this is not json", GOOD_JSON], log=log, name=n.split(":")[1])
+              for n in config.MODEL_CHAIN}
+    _install_chat_models(monkeypatch, models)
+
+    result = llm.run(ParsedRequest, [("human", "x")], node="n")
+
+    assert result.role == "Nurse"
+    assert log == ["gemini-3.5-flash-lite"] * 2          # same model, second attempt succeeded
+    assert llm.CALLS[0].model == "gemini-3.5-flash-lite"
+
+
+def test_missing_key_models_are_never_called_even_on_429(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY")
+    log = []
+    quota = QuotaError("429")
+    models = {n: _fake_chat([], fail_with=quota, log=log, name=n.split(":")[1]) for n in config.MODEL_CHAIN}
+    _install_chat_models(monkeypatch, models)
+
+    with pytest.raises(QuotaError):
+        llm.run(ParsedRequest, [("human", "x")], node="n")
+
+    assert "openai/gpt-oss-120b" not in log and len(log) == 3   # Groq skipped: no key set
+    assert llm.CALLS[0].ok is False
