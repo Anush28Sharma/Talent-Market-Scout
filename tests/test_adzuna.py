@@ -328,14 +328,18 @@ def test_tool_flags_partial_results(fake, monkeypatch):
 
 # ---- recorded fixtures (skipped until scripts/record_fixtures.py has run)
 
-RECORDED = sorted(FIXTURES.glob("*.json"))
+RECORDED = sorted(f for f in FIXTURES.glob("*.json") if not f.name.startswith("live_run_"))   # raw API responses only
 
 
 @pytest.mark.skipif(not RECORDED, reason="no recorded fixtures yet: run scripts/record_fixtures.py")
 @pytest.mark.parametrize("path", RECORDED, ids=lambda p: p.stem)
 def test_recorded_fixture_parses(path, monkeypatch):
     data = json.loads(path.read_text(encoding="utf-8"))
-    monkeypatch.setattr(adzuna, "_TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(200, json=data)))
+    def serve(request):   # the recorded page 1, then nothing more (the recording holds one page only)
+        page = request.url.path.rsplit("/", 1)[1]
+        return httpx.Response(200, json=data if page == "1" else {"count": data["count"], "results": []})
+
+    monkeypatch.setattr(adzuna, "_TRANSPORT", httpx.MockTransport(serve))
     content, artifact = adzuna.search_jobs.func("x", "y", "in", max_results=50)
     assert not content.startswith("ERROR")
     assert len(artifact["postings"]) == len(data["results"]) - sum(

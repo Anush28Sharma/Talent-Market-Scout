@@ -51,14 +51,15 @@ CHAIN = config.TIER_CHAIN["main"]
 
 def test_chain_order_and_contents():
     assert [m.split(":")[1] for m in config.MODEL_CHAIN] == [
-        "gemini-3.5-flash-lite", "gemini-3.7-flash", "gemini-3.6-flash", "openai/gpt-oss-120b"]
+        "gemini-3.5-flash-lite", "gemini-3.6-flash", "openai/gpt-oss-120b"]
+    assert "gemini-3.7-flash" not in " ".join(config.MODEL_CHAIN)     # removed: 504 on structured output
     assert config.TIER_CHAIN["cheap"] == config.TIER_CHAIN["main"] == config.MODEL_CHAIN  # same for now
     assert config.LLM_TIMEOUT_SECONDS == 20
 
 
 def test_models_without_an_api_key_are_skipped(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY")
-    assert llm.available_models() == config.MODEL_CHAIN[:3]
+    assert llm.available_models() == config.MODEL_CHAIN[:2]
     monkeypatch.delenv("GOOGLE_API_KEY")
     assert llm.available_models() == []
     with pytest.raises(RuntimeError, match="API key"):
@@ -79,21 +80,19 @@ def CHEAP_NAMES():
 def test_quota_error_moves_on_immediately_without_retrying_the_same_model(monkeypatch):
     calls = install(monkeypatch, {
         "google_genai:gemini-3.5-flash-lite": [GoogleQuota("429 RESOURCE_EXHAUSTED")],
-        "google_genai:gemini-3.7-flash": [GoogleQuota("429 RESOURCE_EXHAUSTED")],
         "google_genai:gemini-3.6-flash": [OK],
         "groq:openai/gpt-oss-120b": [OK],
     })
     assert llm.run(ParsedRequest, [], node="n") == OK
-    assert calls == ["google_genai:gemini-3.5-flash-lite", "google_genai:gemini-3.7-flash",
-                     "google_genai:gemini-3.6-flash"]  # each failing model tried exactly once
+    assert calls == ["google_genai:gemini-3.5-flash-lite", "google_genai:gemini-3.6-flash"]   # failing model tried once
     assert llm.CALLS[0].model == "gemini-3.6-flash"
 
 
 def test_falls_all_the_way_to_groq(monkeypatch):
     boom = GoogleQuota("429")
-    calls = install(monkeypatch, {n: [boom] for n in config.MODEL_CHAIN[:3]} | {config.MODEL_CHAIN[3]: [OK]})
+    calls = install(monkeypatch, {n: [boom] for n in config.MODEL_CHAIN[:2]} | {config.MODEL_CHAIN[2]: [OK]})
     llm.run(ParsedRequest, [], node="n")
-    assert len(calls) == 4 and llm.CALLS[0].model == "openai/gpt-oss-120b"
+    assert len(calls) == 3 and llm.CALLS[0].model == "openai/gpt-oss-120b"
 
 
 def test_malformed_output_is_retried_once_on_the_same_model(monkeypatch):
@@ -137,12 +136,12 @@ def test_models_summary_per_node(monkeypatch):
 
 def test_cli_timing_table_counts_calls_per_model():
     llm.CALLS[:] = [llm.CallTiming("intake", "cheap", 1.0, True, "gemini-3.5-flash-lite"),
-                    llm.CallTiming("assess_clarity", "cheap", 2.0, True, "gemini-3.7-flash"),
+                    llm.CallTiming("assess_clarity", "cheap", 2.0, True, "gemini-3.6-flash"),
                     llm.CallTiming("apply_answers", "cheap", 1.5, True, "gemini-3.5-flash-lite")]
     lines = []
     cli.print_timings(9.0, lines.append)
     text = "\n".join(lines)
-    assert "gemini-3.5-flash-lite x2, gemini-3.7-flash x1" in text
+    assert "gemini-3.5-flash-lite x2, gemini-3.6-flash x1" in text
     assert "Total: 3 calls, LLM time 4.5s, wall clock 9.0s" in text
 
 
@@ -226,7 +225,6 @@ def test_simulated_429_moves_to_the_next_model_with_real_chat_models(monkeypatch
     quota = QuotaError("429 RESOURCE_EXHAUSTED: free tier requests per day limit exceeded")
     models = {
         "google_genai:gemini-3.5-flash-lite": _fake_chat([], fail_with=quota, log=log, name="lite"),
-        "google_genai:gemini-3.7-flash": _fake_chat([GOOD_JSON], log=log, name="flash37"),
         "google_genai:gemini-3.6-flash": _fake_chat([GOOD_JSON], log=log, name="flash36"),
         "groq:openai/gpt-oss-120b": _fake_chat([GOOD_JSON], log=log, name="groq"),
     }
@@ -235,20 +233,20 @@ def test_simulated_429_moves_to_the_next_model_with_real_chat_models(monkeypatch
     result = llm.run(ParsedRequest, [("human", "Nurse, Leeds")], node="intake")
 
     assert result == ParsedRequest(role="Nurse", location="Leeds")   # parsed by the real parser
-    assert log == ["lite", "flash37"]       # 429 model tried exactly once, next model answered, rest untouched
-    assert llm.CALLS[0].model == "gemini-3.7-flash" and llm.CALLS[0].ok
+    assert log == ["lite", "flash36"]       # 429 model tried exactly once, next model answered, rest untouched
+    assert llm.CALLS[0].model == "gemini-3.6-flash" and llm.CALLS[0].ok
 
 
 def test_429_on_every_google_model_ends_at_groq(monkeypatch):
     log = []
     quota = QuotaError("429 RESOURCE_EXHAUSTED")
-    models = {n: _fake_chat([], fail_with=quota, log=log, name=n.split(":")[1]) for n in config.MODEL_CHAIN[:3]}
-    models[config.MODEL_CHAIN[3]] = _fake_chat([GOOD_JSON], log=log, name="groq")
+    models = {n: _fake_chat([], fail_with=quota, log=log, name=n.split(":")[1]) for n in config.MODEL_CHAIN[:2]}
+    models[config.MODEL_CHAIN[2]] = _fake_chat([GOOD_JSON], log=log, name="groq")
     _install_chat_models(monkeypatch, models)
 
     llm.run(ParsedRequest, [("human", "x")], node="n")
 
-    assert log == ["gemini-3.5-flash-lite", "gemini-3.7-flash", "gemini-3.6-flash", "groq"]
+    assert log == ["gemini-3.5-flash-lite", "gemini-3.6-flash", "groq"]
     assert llm.CALLS[0].model == "openai/gpt-oss-120b"
 
 
@@ -275,5 +273,5 @@ def test_missing_key_models_are_never_called_even_on_429(monkeypatch):
     with pytest.raises(QuotaError):
         llm.run(ParsedRequest, [("human", "x")], node="n")
 
-    assert "openai/gpt-oss-120b" not in log and len(log) == 3   # Groq skipped: no key set
+    assert "openai/gpt-oss-120b" not in log and len(log) == 2   # Groq skipped: no key set
     assert llm.CALLS[0].ok is False

@@ -161,8 +161,8 @@ def test_skill_and_employer_rows(austin_state):
 def test_employer_names_keep_their_original_spelling():
     state = run_demo("Software Engineer, Austin")
     assert "Ibm" not in [r["name"] for r in employer_rows(state)]
-    top = next(f for f in state["facts"] if f.label == "top_employer")
-    assert top.display == "Oracle (9 postings)"
+    f = {x.label: x for x in state["facts"]}
+    assert f["top_employer_name"].display == "Oracle" and f["top_employer_postings"].display == "9"
 
 
 def test_posting_rows_label_pay_honestly(austin_state):

@@ -113,8 +113,13 @@ def test_resolve_valid_edit_replaces_the_plan_and_is_logged():
 
 
 def test_resolve_edit_given_as_a_json_string():
-    out = resolve_plan_review(PLAN, {"approve": True, "plan": PLAN.model_copy(update={"target": 10}).model_dump_json()})
-    assert out["plan"].target == 10
+    out = resolve_plan_review(PLAN, {"approve": True, "plan": PLAN.model_copy(update={"target": 200}).model_dump_json()})
+    assert out["plan"].target == 200
+
+
+def test_an_edited_plan_cannot_ask_for_fewer_than_the_minimum_postings():
+    out = resolve_plan_review(PLAN, {"approve": True, "plan": PLAN.model_copy(update={"target": 10}).model_dump()})
+    assert out["plan"].target == 100
 
 
 @pytest.mark.parametrize("bad", [
@@ -151,8 +156,26 @@ def test_clean_plan_puts_the_role_first_and_uses_the_requests_place():
 
 
 def test_clean_plan_keeps_at_most_four_variants():
-    plan = SearchPlan(title_variants=list("abcd"), location="x", country_code="in")
-    assert len(_clean_plan(plan, ParsedRequest(role="Role", location="x", country_code="in")).title_variants) == 4
+    plan = SearchPlan(title_variants=["Alpha Role", "Beta Role", "Gamma Role", "Delta Role"], location="x", country_code="in")
+    out = _clean_plan(plan, ParsedRequest(role="Role", location="x", country_code="in"))    # the role is prepended: 5 -> 4
+    assert len(out.title_variants) == 4 and out.title_variants[0] == "Role"
+
+
+def test_clean_plan_drops_abbreviations_but_keeps_the_role_itself():
+    plan = SearchPlan(title_variants=["SWE", "Software Developer", "SDE", "Backend Engineer"], location="x", country_code="us")
+    out = _clean_plan(plan, ParsedRequest(role="Software Engineer", location="x", country_code="us"))
+    assert out.title_variants == ["Software Engineer", "Software Developer", "Backend Engineer"]
+    keep = _clean_plan(SearchPlan(title_variants=["Nurse"], location="x", country_code="gb"),
+                       ParsedRequest(role="Nurse", location="x", country_code="gb"))
+    assert keep.title_variants == ["Nurse"]                  # a one-word role is not an abbreviation
+
+
+def test_clean_plan_forces_the_target_into_the_allowed_range():
+    base = dict(title_variants=["Nurse"], location="x", country_code="gb")
+    req = ParsedRequest(role="Nurse", location="x", country_code="gb")
+    assert _clean_plan(SearchPlan(**base, target=30), req).target == 100          # never below 100
+    assert _clean_plan(SearchPlan(**base), req).target == 150                     # the default
+    assert _clean_plan(SearchPlan(**base, target=900), req).target == 250         # Adzuna cap
 
 
 def test_plan_search_falls_back_to_a_default_plan_when_the_llm_fails(monkeypatch):

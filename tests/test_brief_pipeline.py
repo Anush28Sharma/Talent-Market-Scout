@@ -16,7 +16,9 @@ from scout.nodes.extract import extract_batch, merge_skills
 from scout.outputs import slugify, write_run_outputs
 from scout.processing.dedupe import dedupe
 from scout.processing.relevance import is_relevant_title
-from scout.processing.skills import Canonicaliser, build_skill_counts, clean_extractions, mentioned_in, skill_key
+from scout.processing.skills import (
+    Canonicaliser, build_skill_counts, clean_extractions, lead_skills, mentioned_in, skill_key,
+)
 from scout.render import brief_to_markdown, substitute
 from scout.schemas import (
     BriefDraft, ClarityAssessment, ExtractionBatch, Fact, InsightDraft, MarketBrief, ParsedRequest, Posting,
@@ -63,8 +65,8 @@ def test_short_names_are_never_fuzzy_matched():
 
 def test_unknown_skills_are_kept_as_written_and_reused():
     c = Canonicaliser()
-    assert c.canonical("Stakeholder management") == "Stakeholder management"
-    assert c.canonical("stakeholder  Management") == "Stakeholder management"   # same key: first spelling wins
+    assert c.canonical("Vendor negotiation") == "Vendor negotiation"
+    assert c.canonical("vendor  Negotiation") == "Vendor negotiation"           # same key: first spelling wins
 
 
 def test_skill_key_normalisation():
@@ -80,16 +82,21 @@ def ex(pid, skills, relevant=True, **kw):
     return PostingExtraction(posting_id=str(pid), is_relevant=relevant, skills=skills, **kw)
 
 
+def bare(*ids):
+    """Postings whose text names no skill, so only the extraction decides."""
+    return [P(i, desc="Company boilerplate only.") for i in ids]
+
+
 def test_skill_counts_use_canonical_names_and_count_once_per_posting():
     counts = build_skill_counts(
         [ex(1, ["Postgres", "PostgreSQL", "postgres"]), ex(2, ["PostgreSQL", "SQL"]), ex(3, ["MS Excel", "Excel"])],
-        {"1", "2", "3"})
+        bare(1, 2, 3), {"1", "2", "3"})
     assert counts == {"PostgreSQL": ["1", "2"], "Excel": ["3"], "SQL": ["2"]}
     assert list(counts) == ["PostgreSQL", "Excel", "SQL"]            # by count desc, then name
 
 
 def test_skill_counts_only_use_postings_relevant_in_both_filters():
-    counts = build_skill_counts([ex(1, ["SQL"]), ex(2, ["SQL"], relevant=False), ex(3, ["SQL"])], {"1", "2"})
+    counts = build_skill_counts([ex(1, ["SQL"]), ex(2, ["SQL"], relevant=False), ex(3, ["SQL"])], bare(1, 2, 3), {"1"})
     assert counts == {"SQL": ["1"]}            # 2 failed the LLM check, 3 is not among the analysed postings
 
 
@@ -150,13 +157,13 @@ def test_extract_batch_survives_an_llm_failure(fake):
 
 
 def test_merge_skills_node_counts_only_analysed_postings():
-    state = {"postings": [P(1), P(2), P(3)],
+    state = {"postings": bare(1, 2, 3),
              "extractions": [ex(1, ["SQL"]), ex(2, ["SQL", "Excel"], relevant=False), ex(3, ["Postgres"])]}
     assert merge_skills(state) == {"skill_counts": {"PostgreSQL": ["3"], "SQL": ["1"]}}
 
 
 def test_a_posting_without_an_extraction_stays_in_the_analysis_with_no_skills():
-    state = {"postings": [P(1), P(2)], "extractions": [ex(1, ["SQL"])]}
+    state = {"postings": bare(1, 2), "extractions": [ex(1, ["SQL"])]}
     assert merge_skills(state)["skill_counts"] == {"SQL": ["1"]}
 
 
@@ -192,7 +199,7 @@ def aus():
 
 # ---------------------------------------------------------------- validation
 
-def draft(summary="Demand is {F1}. Pay is thin.", statements=None, rationale="Because.", reason="Because.", dims=None, fact_ids=None):
+def draft(summary="Demand is {F1}. Pay is {F2}.", statements=None, rationale="Because of {F1}.", reason="Because.", dims=None, fact_ids=None):
     statements = statements or ["{F1} postings were analysed.", "Pay is {F2}.", "Skills matter."]
     dims = dims or ["demand", "compensation", "skills"]
     fact_ids = fact_ids or [["F1"], ["F2"], ["F1"]]
@@ -235,10 +242,10 @@ def test_raw_digits_in_the_summary_rationale_and_outlook_are_caught_too():
 
 def test_digits_inside_the_role_name_are_allowed_but_other_digits_are_not():
     web3 = ParsedRequest(role="Web3 Developer", location="Pune")
-    ok = draft(summary="Demand for Web3 talent is {F1}. Pay is thin.", statements=["{F1} Web3 postings.", "{F2} pay.", "{F3} skill"],
+    ok = draft(summary="Demand for Web3 talent is {F1}. Pay is {F2}.", statements=["{F1} Web3 postings.", "{F2} pay.", "{F3} skill"],
                fact_ids=[["F1"], ["F2"], ["F3"]])
     assert errors(ok, req=web3) == []
-    bad = draft(summary="Demand for Web3 talent is 50 {F1}. Pay is thin.")
+    bad = draft(summary="Demand for Web3 talent is 50 {F1}. Pay is {F2}.")
     assert any("raw number '50'" in e for e in errors(bad, req=web3))
     assert any("raw number 'Web3'" in e for e in errors(ok, req=REQ))       # not allowed for another role
 
@@ -279,9 +286,9 @@ def test_dimensions_with_facts_must_be_covered():
 
 
 def test_dimensions_without_facts_are_not_required():
-    facts = [fact(1, "postings_analysed")]
-    out = errors(draft(dims=["demand", "other", "other"], statements=["{F1} postings.", "{F1}", "{F1}"],
-                       fact_ids=[["F1"]] * 3), facts=facts)
+    facts = [fact(1, "postings_analysed"), fact(2, "market_total")]
+    out = errors(draft(dims=["demand", "other", "other"], statements=["{F1} postings.", "{F2}", "{F1}"],
+                       fact_ids=[["F1"], ["F2"], ["F1"]]), facts=facts)
     assert out == []
 
 
@@ -317,7 +324,7 @@ def test_assembled_brief_is_valid_and_python_filled(aus):
     band = brief.recommendations.salary_band
     assert band and band.low == aus["stats"].pay_q1 and band.high == aus["stats"].pay_q3 and band.currency == "USD"
     assert "IQR of" in band.basis
-    assert brief.recommendations.lead_skills == list(aus["skill_counts"])[: config.MAX_LEAD_SKILLS]
+    assert brief.recommendations.lead_skills == lead_skills(aus["skill_counts"], aus["stats"].n_analysed)
     n = brief.run_notes
     assert (n.postings_fetched, n.postings_deduped, n.postings_relevant) == (50, 47, 23)
     assert n.pay_predicted_excluded == 13 and n.generated_at.startswith("2026-12-13")
@@ -431,8 +438,8 @@ def test_zero_postings_make_a_valid_brief_without_calling_the_brief_llm(fake, of
 
 # ---------------------------------------------------------------- Send fan-out in a real run
 
-def synthetic_pages(n_total, page_size=50):
-    rows = [{"id": str(i), "title": "Data Analyst", "company": {"display_name": f"Company {i}"},
+def synthetic_pages(n_total, page_size=50, title="Data Analyst"):
+    rows = [{"id": str(i), "title": title, "company": {"display_name": f"Company {i}"},
              "location": {"display_name": "Bangalore"}, "created": "2026-12-12T00:00:00Z",
              "description": "SQL and Excel reporting", "redirect_url": "u"} for i in range(n_total)]
     return [{"count": 900, "results": rows[i:i + page_size]} for i in range(0, n_total, page_size)]
@@ -454,19 +461,37 @@ def test_120_postings_are_extracted_in_three_batches(fake, offline_adzuna):
     assert all(model_call[0][0] == "system" for model_call in calls)       # each call = system prompt + postings
 
 
-def test_the_llm_extraction_check_removes_postings_from_the_final_stats(fake, offline_adzuna):
-    clear(fake, BLR_REQ, BLR_PLAN)
-    offline_adzuna.seed_pages(synthetic_pages(40), "data analyst", "Bangalore")
+VARIANT_PLAN = SearchPlan(title_variants=["Data Analyst", "Business Analyst"], location="Bangalore", country_code="in")
+
+
+def reject_every_other(messages):
+    got = keyword_extraction(messages)
+    return ExtractionBatch(extractions=[e.model_copy(update={"is_relevant": int(e.posting_id) % 2 == 0}) for e in got.extractions])
+
+
+def test_the_llm_extraction_check_removes_variant_matches_from_the_final_stats(fake, offline_adzuna):
+    clear(fake, BLR_REQ, VARIANT_PLAN)
+    offline_adzuna.seed_pages(synthetic_pages(40, title="Business Analyst"), "data analyst", "Bangalore")
     fake.script_agent(ai_calls(tool_call("data analyst", "Bangalore", max_results=100)), DONE)
-
-    def reject_every_other(messages):
-        got = keyword_extraction(messages)
-        return ExtractionBatch(extractions=[e.model_copy(update={"is_relevant": int(e.posting_id) % 2 == 0}) for e in got.extractions])
-
     fake.script(ExtractionBatch, reject_every_other)
+
     state, _, _ = go(auto_approve=True, ask=never_ask)
+
     assert state["stats"].n_relevant == 40 and state["stats"].n_analysed == 20          # relevant in BOTH filters
-    assert state["skill_counts"]["SQL"] == sorted(str(i) for i in range(0, 40, 2))
+    assert state["stats"].n_dropped_llm == 20 and state["skill_counts"]["SQL"] == sorted(str(i) for i in range(0, 40, 2))
+    assert state["stats"].top_dropped_titles[0].startswith("Business Analyst x20 (LLM check)")
+
+
+def test_the_llm_check_cannot_reject_a_posting_whose_title_matches_the_requested_role(fake, offline_adzuna):
+    clear(fake, BLR_REQ, VARIANT_PLAN)
+    offline_adzuna.seed_pages(synthetic_pages(40, title="Senior Data Analyst"), "data analyst", "Bangalore")
+    fake.script_agent(ai_calls(tool_call("data analyst", "Bangalore", max_results=100)), DONE)
+    fake.script(ExtractionBatch, reject_every_other)                                  # the model vetoes half of them
+
+    state, _, _ = go(auto_approve=True, ask=never_ask)
+
+    assert state["stats"].n_analysed == 40 and state["stats"].n_dropped_llm == 0       # the titles say Data Analyst: kept
+    assert any("kept because their titles match the requested role itself" in a for a in state["assumptions"])
 
 
 # ---------------------------------------------------------------- retry, fallback, template
@@ -555,9 +580,11 @@ def test_run_outputs_are_written_to_a_timestamped_folder(fake, offline_adzuna, t
     assert (folder / "brief.md").read_text(encoding="utf-8") == state["brief_markdown"]
     transcript = (folder / "transcript.md").read_text(encoding="utf-8")
     assert "Which city?" in transcript and "Bangalore" in transcript and "Search plan" in transcript
-    postings = json.loads((folder / "postings.json").read_text(encoding="utf-8"))
+    doc = json.loads((folder / "postings.json").read_text(encoding="utf-8"))
+    postings = doc["postings"]
     assert len(postings) == 16 and postings[0]["extraction"]["posting_id"] == postings[0]["id"]
-    assert {"title", "company", "url", "pay_stated", "analysed"} <= set(postings[0])
+    assert {"title", "company", "url", "pay_stated", "analysed", "skills_counted"} <= set(postings[0])
+    assert {"dropped_by_title_filter", "dropped_by_llm_check"} <= set(doc)
 
 
 def test_slugify():
@@ -635,4 +662,4 @@ def test_a_successful_call_with_no_recorded_model_is_unknown_not_failed():
 
 def test_top_employer_display_uses_the_singular_for_one_posting():
     state = analysed_state("niche_rust_pune", "Rust Developer", ["Rust Engineer"], "in")
-    assert "(1 posting)" in next(f.display for f in state["facts"] if f.label == "top_employer")
+    assert next(f.display for f in state["facts"] if f.label == "top_employer_postings") == "1"

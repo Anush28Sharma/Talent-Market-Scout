@@ -6,7 +6,7 @@ LangGraph + LangChain agent: hiring request → clarifying pause (if needed) →
 
 ## Stack
 - Python 3.11+, LangGraph 1.x `StateGraph`, `init_chat_model`, Pydantic v2, httpx, tenacity, rapidfuzz, pytest, Streamlit
-- LLMs: **free tiers only, no paid APIs.** Fallback chain in `config.MODEL_CHAIN` (built in `llm.py` with `init_chat_model` + `with_fallbacks`): `gemini-3.5-flash-lite` → `gemini-3.7-flash` → `gemini-3.6-flash` → Groq `openai/gpt-oss-120b`. Any error (429 included) moves to the next model at once; models without an API key are skipped. Free daily quotas are small (Gemini Flash: 20 requests/day), so keep LLM calls per run low. `LLM_CACHE=1` caches responses in `.cache/llm.sqlite` for development. Tests use fake LLMs, never real calls.
+- LLMs: **free tiers only, no paid APIs.** Fallback chain in `config.MODEL_CHAIN` (built in `llm.py` with `init_chat_model` + `with_fallbacks`): `gemini-3.5-flash-lite` → `gemini-3.6-flash` → Groq `openai/gpt-oss-120b`. Any error (429 included) moves to the next model at once; models without an API key are skipped. Free daily quotas are small (Gemini Flash: 20 requests/day), so keep LLM calls per run low. `LLM_CACHE=1` caches responses in `.cache/llm.sqlite` for development. Tests use fake LLMs, never real calls.
 - Dev machine is Windows: use PowerShell-compatible commands, `.venv\Scripts\activate`
 
 ## Hard rules

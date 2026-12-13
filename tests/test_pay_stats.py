@@ -406,7 +406,7 @@ def test_fewer_than_four_pay_values_give_a_low_confidence_range_and_no_median():
 
 def test_no_salaries_still_reports_disclosure_but_no_pay_numbers():
     facts, _, _ = facts_for([P(1), P(2), P(3)])
-    assert facts["pay_disclosure_share"].display == "0%" and facts["pay_stated_count"].value == 0
+    assert facts["pay_disclosure_share"].display == "0%" and "pay_stated_count" not in facts   # a zero count is no fact
     assert not [k for k in facts if k.startswith(("pay_median", "pay_q", "pay_min", "pay_max", "pay_band"))]
 
 
@@ -426,14 +426,15 @@ def test_outliers_become_a_fact_only_when_present():
 
 def test_zero_postings_make_only_the_facts_that_can_be_computed():
     facts, ids, s = facts_for([])
-    assert set(facts) == {"postings_analysed", "market_total", "pay_predicted_excluded"}
+    assert set(facts) == {"postings_analysed", "market_total"}          # nothing zero or trivial is created
     assert facts["postings_analysed"].value == 0 and facts["postings_analysed"].confidence == "Low"
 
 
 def test_top_employer_confidence_needs_three_postings():
     many, _, _ = facts_for([P(i, company="Big Co") for i in range(40)])
     few, _, _ = facts_for([P(1, company="A"), P(2, company="B")] * 1 + [P(i, company=f"C{i}") for i in range(3, 40)])
-    assert many["top_employer"].confidence == "High" and few["top_employer"].confidence == "Medium"
+    assert many["top_employer_name"].confidence == "High" and few["top_employer_name"].confidence == "Medium"
+    assert many["top_employer_name"].display == "Big Co" and many["top_employer_postings"].display == "40"
 
 
 def test_mix_facts_appear_only_with_extractions():

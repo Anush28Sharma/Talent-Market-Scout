@@ -42,7 +42,7 @@ def keyword_extraction(messages) -> ExtractionBatch:
     """A deterministic stand-in for the extraction LLM: reads the real prompt format, finds known
     tool names in each posting's text, and guesses seniority from the title."""
     out = []
-    for pid, title, excerpt in POSTING_BLOCK.findall(_text(messages)):
+    for pid, title, excerpt in POSTING_BLOCK.findall(messages[-1][1]):   # the human turn only: the system prompt has few-shot examples
         text = f"{title} {excerpt}"
         skills = [k for k in KEYWORDS if re.search(r"(?<![A-Za-z])" + re.escape(k) + r"(?![A-Za-z])", text, re.I)]
         low = title.lower()
@@ -60,23 +60,29 @@ def fake_draft(messages) -> BriefDraft:
     facts = FACT_LINE.findall(_text(messages))
     ids = {label: fid for fid, label in facts}
     first = ids.get("postings_analysed") or facts[0][0]
+    second = next((ids[k] for k in ("market_total", "distinct_employers", "pay_disclosure_share") if k in ids),
+                  next((fid for fid, _ in facts if fid != first), first))
     insights = [InsightDraft(dimension="demand", fact_ids=[first],
                              statement=f"Fake prose: {{{first}}} relevant postings were analysed.")]
+    conc = ids.get("employer_concentration")
+    if conc:
+        insights.append(InsightDraft(dimension="demand", fact_ids=[conc],
+                                     statement=f"Fake prose: one employer holds {{{conc}}} of the roles."))
     pay = ids.get("pay_median_annual") or ids.get("pay_min_annual")
     if pay:
         insights.append(InsightDraft(dimension="compensation", fact_ids=[pay],
                                      statement=f"Fake prose: stated annual pay centres on {{{pay}}}."))
-    skill = next((fid for fid, label in facts if label.startswith("skill:")), None)
+    skill = next((fid for fid, label in facts if label.startswith("skill:")), None) or ids.get("skills_coverage")
     if skill:
         insights.append(InsightDraft(dimension="skills", fact_ids=[skill],
-                                     statement=f"Fake prose: the leading skill appears in {{{skill}}} of postings."))
+                                     statement=f"Fake prose: the skills signal appears in {{{skill}}} of postings."))
     other = ids.get("market_total") or first
     while len(insights) < 3:
-        insights.append(InsightDraft(dimension="other", fact_ids=[other],
+        insights.append(InsightDraft(dimension="demand", fact_ids=[other],
                                      statement=f"Fake prose: Adzuna lists {{{other}}} in total."))
     return BriefDraft(
-        summary=f"Fake prose: {{{first}}} relevant postings were studied. Pay and skills follow in the insights.",
-        insights=insights, rationale="Fake prose: the title and skills follow the postings.",
+        summary=f"Fake prose: {{{first}}} relevant postings were studied. A second finding is {{{second}}}.",
+        insights=insights, rationale=f"Fake prose: the title and skills follow the postings ({{{first}}}).",
         outlook_reason="Fake prose: rated from demand signals only.")
 
 

@@ -69,7 +69,7 @@ def test_zero_postings_state_still_produces_valid_stats_and_facts():
                          "request": ParsedRequest(role="X", country_code="in"),
                          "plan": SearchPlan(title_variants=["X"], location="Pune", country_code="in")})
     assert out["stats"].n_relevant == 0 and out["stats"].pay_disclosure is None
-    assert {f.label for f in out["facts"]} == {"postings_analysed", "pay_predicted_excluded"}
+    assert {f.label for f in out["facts"]} == {"postings_analysed"}
 
 
 def test_missing_postings_key_is_handled():
