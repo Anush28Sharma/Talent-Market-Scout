@@ -17,9 +17,14 @@ graph TD;
 	count_tool_calls(count_tool_calls)
 	collect(collect)
 	broaden(broaden)
+	extract_batch(extract_batch)
+	merge_skills(merge_skills)
 	compute_stats(compute_stats)
 	decide_outlook(decide_outlook)
 	write_brief(write_brief)
+	validate_brief(validate_brief)
+	render(render)
+	save_prefs(save_prefs)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> load_prefs;
 	apply_answers --> assess_clarity;
@@ -29,19 +34,26 @@ graph TD;
 	broaden --> search_agent;
 	collect -.-> broaden;
 	collect -.-> compute_stats;
+	collect -.-> extract_batch;
 	compute_stats --> decide_outlook;
 	count_tool_calls -.-> collect;
 	count_tool_calls -.-> search_agent;
 	decide_outlook --> write_brief;
+	extract_batch --> merge_skills;
 	intake --> assess_clarity;
 	load_prefs --> intake;
+	merge_skills --> compute_stats;
 	plan_search -.-> review_plan;
 	plan_search -.-> search_agent;
+	render --> save_prefs;
 	review_plan --> search_agent;
 	search_agent -.-> collect;
 	search_agent -.-> tools;
 	tools --> count_tool_calls;
-	write_brief --> __end__;
+	validate_brief -.-> render;
+	validate_brief -.-> write_brief;
+	write_brief --> validate_brief;
+	save_prefs --> __end__;
 	classDef default fill:#f2f0ff,line-height:1.2
 	classDef first fill-opacity:0
 	classDef last fill:#bfb6fc

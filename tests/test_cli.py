@@ -30,29 +30,39 @@ def test_collect_answer_rejects_an_unknown_pause_type():
         cli.collect_answer({"type": "mystery"}, lambda p: "", lambda *_: None)
 
 
-def test_main_passes_flags_to_run_and_prints_the_brief(monkeypatch, capsys):
+@pytest.fixture
+def main_env(monkeypatch, tmp_path):
+    """main() with the graph, the run and the output writer replaced; the prefs DB points at a temp file."""
     seen = {}
+    monkeypatch.setattr(cli, "PREFS_DB", tmp_path / "prefs.sqlite")
+    monkeypatch.setattr(cli, "build_graph", lambda store=None: seen.setdefault("store", store) or object())
+    monkeypatch.setattr(cli, "write_run_outputs", lambda state, now: tmp_path / "runs" / "x")
+    monkeypatch.delenv("ADZUNA_OFFLINE", raising=False)
+    return seen
 
+
+def test_main_passes_flags_to_run_and_prints_the_brief(monkeypatch, capsys, main_env):
     def fake_run(graph, text, **kw):
-        seen.update(text=text, **kw)
+        main_env.update(text=text, **kw)
         return {"brief_markdown": "# the brief"}
 
     monkeypatch.setattr(cli, "run", fake_run)
-    monkeypatch.setattr(cli, "build_graph", lambda: object())
-    monkeypatch.delenv("ADZUNA_OFFLINE", raising=False)
-
     assert cli.main(["Data Analyst, Bangalore", "--auto-approve", "--offline"]) == 0
 
-    assert seen["auto_approve"] is True and seen["text"] == "Data Analyst, Bangalore"
+    assert main_env["auto_approve"] is True and main_env["text"] == "Data Analyst, Bangalore"
     assert os.environ["ADZUNA_OFFLINE"] == "1"
-    assert "# the brief" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "# the brief" in out and "Saved:" in out
     monkeypatch.delenv("ADZUNA_OFFLINE")
 
 
-def test_main_defaults_are_online_and_not_auto_approved(monkeypatch):
-    seen = {}
-    monkeypatch.setattr(cli, "run", lambda graph, text, **kw: seen.update(kw) or {})
-    monkeypatch.setattr(cli, "build_graph", lambda: object())
-    monkeypatch.delenv("ADZUNA_OFFLINE", raising=False)
+def test_main_defaults_are_online_and_not_auto_approved(monkeypatch, main_env):
+    monkeypatch.setattr(cli, "run", lambda graph, text, **kw: main_env.update(kw) or {})
     cli.main(["x"])
-    assert seen["auto_approve"] is False and "ADZUNA_OFFLINE" not in os.environ
+    assert main_env["auto_approve"] is False and "ADZUNA_OFFLINE" not in os.environ
+
+
+def test_main_uses_a_persistent_sqlite_store_for_preferences(monkeypatch, main_env, tmp_path):
+    monkeypatch.setattr(cli, "run", lambda graph, text, **kw: {})
+    cli.main(["x"])
+    assert main_env["store"] is not None and (tmp_path / "prefs.sqlite").exists()

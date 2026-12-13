@@ -6,19 +6,26 @@ import sys
 import time
 import uuid
 from collections import Counter
+from datetime import datetime
+from pathlib import Path
 
+from langgraph.store.sqlite import SqliteStore
 from langgraph.types import Command
 
 from scout import adzuna, llm
 from scout.graph import build_graph
+from scout.outputs import write_run_outputs
+
+
+PREFS_DB = Path(__file__).resolve().parents[2] / ".cache" / "prefs.sqlite"   # gitignored
 
 
 def print_timings(total_seconds: float, out=print) -> None:
     """LLM calls: one line each, then calls per model. Wall clock includes time spent typing."""
     out("\n--- LLM calls ---")
     for c in llm.CALLS:
-        out(f"  {c.node:<15} {c.model or '(all failed)':<22} {c.seconds:5.1f}s  {'ok' if c.ok else 'FAILED'}")
-    per_model = Counter(c.model or "(all failed)" for c in llm.CALLS)
+        out(f"  {c.node:<15} {c.model or ('(unknown)' if c.ok else '(all failed)'):<22} {c.seconds:5.1f}s  {'ok' if c.ok else 'FAILED'}")
+    per_model = Counter(c.model or ("(unknown)" if c.ok else "(all failed)") for c in llm.CALLS)
     out("  Calls per model: " + (", ".join(f"{m} x{n}" for m, n in per_model.most_common()) or "none"))
     out(f"  Total: {len(llm.CALLS)} calls, LLM time {sum(c.seconds for c in llm.CALLS):.1f}s, "
         f"wall clock {total_seconds:.1f}s")
@@ -81,8 +88,16 @@ def main(argv=None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
     if args.offline:
         os.environ["ADZUNA_OFFLINE"] = "1"
-    state = run(build_graph(), args.request, user_id=args.user_id, auto_approve=args.auto_approve)
+
+    # Preferences (currency, pay period) live in a SQLite store so they survive between CLI runs.
+    PREFS_DB.parent.mkdir(parents=True, exist_ok=True)
+    with SqliteStore.from_conn_string(str(PREFS_DB)) as store:
+        store.setup()
+        state = run(build_graph(store=store), args.request, user_id=args.user_id, auto_approve=args.auto_approve)
+
+    folder = write_run_outputs(state, datetime.now())
     print("\n" + state.get("brief_markdown", "(no brief)"))
+    print(f"Saved: {folder}")
     return 0
 
 

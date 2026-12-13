@@ -11,6 +11,7 @@ from scout.graph import build_graph
 from scout.processing.dedupe import dedupe
 from scout.schemas import ClarityAssessment, ParsedRequest, SearchPlan
 
+TAIL = ["compute_stats", "decide_outlook", "write_brief", "validate_brief", "render", "save_prefs"]
 BLR_REQ = ParsedRequest(role="Data Analyst", location="Bangalore", country_code="in")
 BLR_PLAN = SearchPlan(title_variants=["Data Analyst", "Business Data Analyst"], location="Bangalore", country_code="in")
 RUST_REQ = ParsedRequest(role="Rust Developer", location="Pune", country_code="in")
@@ -49,12 +50,13 @@ def test_bangalore_runs_without_any_pause_and_counts_add_up(fake, offline_adzuna
     state, nodes, _ = go("Data Analyst, Bangalore", auto_approve=True, ask=never_ask)
 
     assert "ask_user" not in nodes and "review_plan" not in nodes
-    assert nodes.count("tools") == 3 and nodes.count("broaden") == 2 and nodes[-3:] == ["compute_stats", "decide_outlook", "write_brief"]
+    assert nodes.count("tools") == 3 and nodes.count("broaden") == 2 and nodes[-6:] == TAIL
+    assert "extract_batch" in nodes and nodes.index("extract_batch") < nodes.index("merge_skills") < nodes.index("compute_stats")
     s = state["stats"]
     assert (s.n_fetched, s.n_deduped, s.n_relevant) == (150, 47, 16)   # 3 identical pages collapse by dedupe
     assert s.market_count == 201 and s.pay_disclosed == 1 and s.pay_predicted_excluded == 0
     assert state["search_round"] == 2 and len(state["searches_run"]) == 3 and state["api_errors"] == []
-    assert "Postings fetched: 150" in state["brief_markdown"] and "Relevant to the role: 16" in state["brief_markdown"]
+    assert "fetched 150, after dedupe 47, relevant by title 16" in state["brief_markdown"]
     assert len(fake.agent_calls) == 6
 
 
@@ -160,7 +162,7 @@ def test_niche_role_broadens_twice_then_continues(fake, offline_adzuna):
     state, nodes, _ = go(auto_approve=True, ask=never_ask)
 
     assert nodes.count("broaden") == 2 and state["search_round"] == 2     # capped at MAX_BROADEN_RETRIES
-    assert nodes[-3:] == ["compute_stats", "decide_outlook", "write_brief"]                 # then carries on with what it has
+    assert nodes[-6:] == TAIL                                             # then carries on with what it has
     s = state["stats"]
     assert (s.n_fetched, s.n_deduped, s.n_relevant, s.market_count) == (9, 3, 1, 3)
     assert [p.title for p in state["postings"]] == ["Rust Engineer - SWF - OT"]
@@ -180,8 +182,9 @@ def test_zero_postings_path_ends_with_a_valid_stub_brief(fake, offline_adzuna):
     s = state["stats"]
     assert (s.n_fetched, s.n_deduped, s.n_relevant, s.pay_disclosed) == (0, 0, 0, 0)
     assert s.market_count is None and state["postings"] == []
-    assert nodes.count("broaden") == 2 and nodes[-1] == "write_brief"
-    assert "Relevant to the role: 0" in state["brief_markdown"]
+    assert nodes.count("broaden") == 2 and nodes[-1] == "save_prefs"
+    assert "extract_batch" not in nodes                  # nothing to extract: straight to stats
+    assert "relevant by title 0" in state["brief_markdown"]
 
 
 # ---------------------------------------------------------------- the agent's tool loop
@@ -249,7 +252,7 @@ def test_simulated_429_becomes_a_tool_message_and_the_run_continues(fake, offlin
     assert state["searches_run"][0].error.startswith("rate_limited")
     assert state["api_errors"] and "rate_limited" in state["api_errors"][0]
     assert len(hits) >= 3                                                          # tenacity retried before giving up
-    assert nodes[-1] == "write_brief" and "API errors:" in state["brief_markdown"]
+    assert nodes[-1] == "save_prefs" and "API errors" in state["brief_markdown"]
 
 
 def test_unexpected_tool_exception_is_handled_by_the_tool_node(fake, offline_adzuna, monkeypatch):
@@ -263,7 +266,7 @@ def test_unexpected_tool_exception_is_handled_by_the_tool_node(fake, offline_adz
 
     first = next(m for m in state["messages"] if isinstance(m, ToolMessage))
     assert first.status == "error" and "boom" in first.content
-    assert state["searches_run"][0].error and nodes[-1] == "write_brief"
+    assert state["searches_run"][0].error and nodes[-1] == "save_prefs"
 
 
 def test_api_failure_in_one_round_does_not_lose_postings_from_another(fake, offline_adzuna, monkeypatch):

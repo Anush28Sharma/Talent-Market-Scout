@@ -124,7 +124,7 @@ def test_clear_request_runs_without_a_pause(fake):
     state = run(build_graph(), "Data Analyst, Bangalore", ask=never_ask, out=nodes.append)
     seen = [n for n in nodes if n.startswith("[node]")]
     assert seen[:4] == ["[node] load_prefs", "[node] intake", "[node] assess_clarity", "[node] plan_search"]
-    assert "[node] ask_user" not in seen and seen[-1] == "[node] write_brief"
+    assert "[node] ask_user" not in seen and seen[-1] == "[node] save_prefs"
     assert state["request"].role == "Data Analyst" and state.get("clarify_rounds", 0) == 0
 
 

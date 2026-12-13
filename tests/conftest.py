@@ -1,6 +1,7 @@
 """Shared test doubles. No test makes a live LLM or Adzuna call."""
 import itertools
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from scout import adzuna, llm
+from scout.schemas import BriefDraft, ExtractionBatch, InsightDraft, PostingExtraction
 
 FIXTURES = Path(__file__).parent / "fixtures"
 _ids = itertools.count(1)
@@ -26,19 +28,72 @@ def ai_calls(*calls):
 DONE = AIMessage(content="DONE")
 
 
+# ---------------------------------------------------------------- scripted LLM behaviours
+
+def _text(messages) -> str:
+    return "\n".join(m[1] if isinstance(m, tuple) else str(m.content) for m in messages)
+
+
+POSTING_BLOCK = re.compile(r'<posting id="([^"]+)">\s*title: (.*?)\s*company: .*?\s*excerpt: (.*?)\s*</posting>', re.S)
+KEYWORDS = ["SQL", "Excel", "Python", "Tableau", "Power BI", "PowerBI", "Java", "AWS", "Azure", "Spark", "Looker", "ETL", "JavaScript", "React"]
+
+
+def keyword_extraction(messages) -> ExtractionBatch:
+    """A deterministic stand-in for the extraction LLM: reads the real prompt format, finds known
+    tool names in each posting's text, and guesses seniority from the title."""
+    out = []
+    for pid, title, excerpt in POSTING_BLOCK.findall(_text(messages)):
+        text = f"{title} {excerpt}"
+        skills = [k for k in KEYWORDS if re.search(r"(?<![A-Za-z])" + re.escape(k) + r"(?![A-Za-z])", text, re.I)]
+        low = title.lower()
+        seniority = ("senior" if re.search(r"\b(senior|sr|lead|principal|staff)\b", low)
+                     else "junior" if re.search(r"\b(junior|jr|associate)\b", low) else "unknown")
+        out.append(PostingExtraction(posting_id=pid, is_relevant=True, skills=skills, seniority=seniority))
+    return ExtractionBatch(extractions=out)
+
+
+FACT_LINE = re.compile(r"^(F\d+) \| (\S+) \|", re.M)
+
+
+def fake_draft(messages) -> BriefDraft:
+    """A valid BriefDraft built only from the fact ids the prompt actually lists."""
+    facts = FACT_LINE.findall(_text(messages))
+    ids = {label: fid for fid, label in facts}
+    first = ids.get("postings_analysed") or facts[0][0]
+    insights = [InsightDraft(dimension="demand", fact_ids=[first],
+                             statement=f"Fake prose: {{{first}}} relevant postings were analysed.")]
+    pay = ids.get("pay_median_annual") or ids.get("pay_min_annual")
+    if pay:
+        insights.append(InsightDraft(dimension="compensation", fact_ids=[pay],
+                                     statement=f"Fake prose: stated annual pay centres on {{{pay}}}."))
+    skill = next((fid for fid, label in facts if label.startswith("skill:")), None)
+    if skill:
+        insights.append(InsightDraft(dimension="skills", fact_ids=[skill],
+                                     statement=f"Fake prose: the leading skill appears in {{{skill}}} of postings."))
+    other = ids.get("market_total") or first
+    while len(insights) < 3:
+        insights.append(InsightDraft(dimension="other", fact_ids=[other],
+                                     statement=f"Fake prose: Adzuna lists {{{other}}} in total."))
+    return BriefDraft(
+        summary=f"Fake prose: {{{first}}} relevant postings were studied. Pay and skills follow in the insights.",
+        insights=insights, rationale="Fake prose: the title and skills follow the postings.",
+        outlook_reason="Fake prose: rated from demand signals only.")
+
+
 class FakeLLM:
     """Replaces llm.structured and llm.agent.
 
-    script(schema, *responses): structured-output replies (last one repeats; an Exception is raised).
-    script_agent(*responses): tool-calling replies; each is an AIMessage, an Exception or a
-    callable(messages) -> AIMessage. Last one repeats.
+    script(schema, *responses): structured-output replies. Each is a model instance, an Exception
+    to raise, or a callable(messages) -> instance. The last one repeats.
+    script_agent(*responses): tool-calling replies (AIMessage, Exception or callable).
     """
 
     def __init__(self):
         self.scripts = {}
         self.agent_responses = [DONE]
-        self.calls = defaultdict(list)   # schema -> [messages]
-        self.agent_calls = []            # [messages]
+        self.calls = defaultdict(list)    # schema -> [messages]
+        self.kwargs = defaultdict(list)   # schema -> [kwargs passed to llm.structured, e.g. start=1]
+        self.agent_calls = []
 
     def script(self, schema, *responses):
         self.scripts[schema] = list(responses)
@@ -46,17 +101,18 @@ class FakeLLM:
     def script_agent(self, *responses):
         self.agent_responses = list(responses)
 
-    def __call__(self, schema, **_):
+    def __call__(self, schema, **kw):
         fake = self
 
         class Runnable:
             def invoke(self, messages):
                 fake.calls[schema].append(messages)
+                fake.kwargs[schema].append(kw)
                 queue = fake.scripts[schema]
                 item = queue.pop(0) if len(queue) > 1 else queue[0]
                 if isinstance(item, Exception):
                     raise item
-                return item
+                return item(messages) if callable(item) else item
 
         return Runnable()
 
@@ -78,15 +134,14 @@ class FakeLLM:
 @pytest.fixture
 def fake(monkeypatch):
     f = FakeLLM()
+    f.script(ExtractionBatch, keyword_extraction)   # sensible defaults so any graph run can finish;
+    f.script(BriefDraft, fake_draft)                # tests override them with fake.script(...)
     monkeypatch.setattr(llm, "structured", f)
     monkeypatch.setattr(llm, "agent", f.agent)
     return f
 
 
 class Seeder:
-    def __init__(self):
-        pass
-
     def seed(self, fixture: str, what: str, where: str, country: str = "in", days: int = 30,
              what_exclude: str | None = None):
         """Put a recorded Adzuna response in the cache under the key a search for these args will use."""
@@ -99,6 +154,12 @@ class Seeder:
         adzuna._cache_write(adzuna._cache_key(country, 1, params), data)
         if len(data["results"]) >= 50:  # a full first page: a max_results=100 search will ask for page 2
             adzuna._cache_write(adzuna._cache_key(country, 2, params), {"count": data["count"], "results": []})
+
+    def seed_pages(self, pages: list[dict], what: str, where: str, country: str = "in", days: int = 30):
+        """Explicit pages 1..n (each {'count', 'results'}) for searches that want more than 50 results."""
+        params = adzuna.build_params(what, where, days)
+        for number, data in enumerate(pages, 1):
+            adzuna._cache_write(adzuna._cache_key(country, number, params), data)
 
 
 @pytest.fixture

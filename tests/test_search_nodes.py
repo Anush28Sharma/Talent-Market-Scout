@@ -7,8 +7,10 @@ from scout import config
 from scout.nodes import plan as plan_mod
 from scout.nodes.plan import _clean_plan, default_plan, plan_search, resolve_plan_review, review_plan
 from scout.nodes.search import broaden, collect, count_tool_calls, ladder_calls, query_key
+from langgraph.types import Send
+
 from scout.routers import (
-    route_after_agent, route_after_collect, route_after_plan, route_after_tools,
+    route_after_agent, route_after_collect, route_after_plan, route_after_tools, route_after_validate,
 )
 from scout.schemas import ParsedRequest, Posting, SearchPlan, SearchRecord
 from tests.conftest import tool_call
@@ -53,20 +55,38 @@ def test_route_after_tools(used, expected):
     assert route_after_tools({"tool_calls_this_round": used}) == expected
 
 
-@pytest.mark.parametrize("n,rnd,expected", [
-    (0, 0, "broaden"), (5, 1, "broaden"), (config.MIN_RELEVANT_POSTINGS - 1, 0, "broaden"),
-    (0, config.MAX_BROADEN_RETRIES, "compute_stats"),     # retries used up, even with zero postings
-    (5, config.MAX_BROADEN_RETRIES, "compute_stats"),
-    (config.MIN_RELEVANT_POSTINGS, 0, "compute_stats"),   # enough
-    (500, 0, "compute_stats"),
+@pytest.mark.parametrize("n,rnd", [
+    (0, 0), (5, 1), (config.MIN_RELEVANT_POSTINGS - 1, 0),
 ])
-def test_route_after_collect(n, rnd, expected):
-    state = {"postings": [object()] * n, "search_round": rnd}
-    assert route_after_collect(state) == expected
+def test_route_after_collect_broadens_while_retries_remain(n, rnd):
+    assert route_after_collect({"postings": [object()] * n, "search_round": rnd}) == "broaden"
 
 
-def test_route_after_collect_with_no_postings_key():
-    assert route_after_collect({}) == "broaden"
+def test_route_after_collect_with_no_postings_after_the_retries_goes_straight_to_stats():
+    state = {"postings": [], "search_round": config.MAX_BROADEN_RETRIES}
+    assert route_after_collect(state) == "compute_stats"          # a Send with an empty list would stall the graph
+
+
+@pytest.mark.parametrize("n,rnd,sizes", [
+    (5, config.MAX_BROADEN_RETRIES, [5]),                         # retries used up: carry on with what we have
+    (config.MIN_RELEVANT_POSTINGS, 0, [30]),                      # enough
+    (50, 0, [50]),
+    (51, 0, [50, 1]),
+    (120, 0, [50, 50, 20]),                                       # three batches
+    (500, 0, [50] * 10),
+])
+def test_route_after_collect_fans_out_one_send_per_batch(n, rnd, sizes):
+    postings = [posting(i) for i in range(n)]
+    out = route_after_collect({"postings": postings, "search_round": rnd, "request": ParsedRequest(role="Data Analyst")})
+    assert all(isinstance(s, Send) and s.node == "extract_batch" for s in out)
+    assert [len(s.arg["batch"]) for s in out] == sizes and all(s.arg["role"] == "Data Analyst" for s in out)
+    assert [p.id for s in out for p in s.arg["batch"]] == [p.id for p in postings]   # order kept, nothing lost
+
+
+def test_route_after_validate():
+    assert route_after_validate({"brief": object()}) == "render"
+    assert route_after_validate({}) == "write_brief"
+    assert route_after_validate({"brief": None}) == "write_brief"
 
 
 def test_config_limits_were_reduced_for_the_free_tier():
