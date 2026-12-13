@@ -58,8 +58,9 @@ def route_after_collect(state) -> "Literal['broaden', 'compute_stats'] | list[Se
     if not postings:
         return "compute_stats"
     role = state["request"].role
-    exclusions = list(state["plan"].exclusions) if state.get("plan") else []
-    return [Send("extract_batch", {"batch": batch, "role": role, "exclusions": exclusions})
+    uncertain = set(state.get("uncertain_ids", []))
+    return [Send("extract_batch", {"batch": batch, "role": role,
+                                   "keep_ids": [p.id for p in batch if p.id not in uncertain]})   # no model veto on these
             for batch in chunked(postings, config.BATCH_SIZE)]
 
 

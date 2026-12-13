@@ -81,7 +81,7 @@ def test_dedupe_on_the_bangalore_fixture_removes_the_near_duplicates():
     ("Market Analyst", False),            # right head noun, wrong modifier
     ("Data Scientist", False),
     ("Data Analyst Intern", False),       # exclusion word
-    ("Sales Data Analyst", False),
+    ("Sales Data Analyst", True),      # only intern/trainee/apprentice are excluded by default now
     ("Senior Application Solution Developer", False),
 ])
 def test_data_analyst_titles(title, expected):

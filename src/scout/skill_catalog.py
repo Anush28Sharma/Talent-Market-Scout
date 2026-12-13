@@ -67,8 +67,6 @@ SKILL_CATALOG: dict[str, list[str]] = {
     "Forecasting": ["time series", "demand forecasting"],
     "Predictive Modeling": ["predictive modelling", "predictive analytics"],
     "Data Mining": [],
-    "Data Governance": [],
-    "Data Quality": ["data cleansing", "data cleaning"],
     "Generative AI": ["genai", "gen ai"],
     "LLMs": ["=LLM", "large language models", "large language model"],
     # --- BI and analytics tools
@@ -145,9 +143,6 @@ SKILL_CATALOG: dict[str, list[str]] = {
     "System Design": ["distributed systems", "solution architecture"],
     "Object-Oriented Programming": ["=OOP", "oop concepts", "object oriented"],
     "Data Structures": ["data structures and algorithms", "dsa"],
-    "Project Management": ["=PMP", "program management"],
-    "Stakeholder Management": ["stakeholder engagement"],
-    "Requirements Gathering": ["business requirements", "requirement gathering", "user stories"],
     # --- business platforms
     "Salesforce": ["sfdc"],
     "SAP": ["=SAP", "sap hana", "sap erp"],
@@ -161,8 +156,5 @@ SKILL_CATALOG: dict[str, list[str]] = {
     "NetSuite": [],
     "Zendesk": [],
     # --- security and other
-    "Cybersecurity": ["information security", "infosec", "security operations"],
-    "Networking": ["tcp/ip", "network security"],
     "Blockchain": [],
-    "Embedded Systems": ["embedded c", "firmware"],
 }

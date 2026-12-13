@@ -13,7 +13,7 @@ from scout.nodes.analyse import compute_stats
 from scout.schemas import (
     BriefDraft, ClarityAssessment, ExtractionBatch, MarketBrief, ParsedRequest, Posting, PostingExtraction, SearchPlan,
 )
-from tests.conftest import DONE, ai_calls, keyword_extraction, tool_call
+from tests.conftest import DONE, ai_calls, keyword_extraction, only_titles_containing, tool_call
 from tests.test_brief_pipeline import synthetic_pages
 from tests.test_graph_search import BLR_PLAN, BLR_REQ, RUST_PLAN, RUST_REQ, clear, go, never_ask
 
@@ -44,8 +44,8 @@ def test_case_01_more_than_200_postings_make_more_batches_and_the_same_statistic
     state, nodes, _ = go(auto_approve=True, ask=never_ask)
 
     assert state["stats"].n_analysed == 260 and "broaden" not in nodes
-    assert nodes.count("extract_batch") == 6                             # 5 x 50 + 10: the >200 case is just more batches
-    assert len(fake.calls[ExtractionBatch]) == 6 and len(state["extractions"]) == 260
+    assert nodes.count("extract_batch") == 11                            # 10 x 25 + 10: the >200 case is just more batches
+    assert len(fake.calls[ExtractionBatch]) == 11 and len(state["extractions"]) == 260
     direct = compute_stats({**state, "extractions": state["extractions"]})["stats"]
     assert (direct.n_analysed, direct.distinct_employers, direct.pay_n) == (260, state["stats"].distinct_employers, state["stats"].pay_n)
     valid(state)
@@ -59,6 +59,7 @@ def test_case_02_a_niche_role_broadens_twice_then_continues_with_low_confidence(
         offline_adzuna.seed("niche_rust_pune", what, where, days=days)
     fake.script_agent(ai_calls(tool_call("rust developer", "Pune")), DONE, ai_calls(tool_call("rust engineer", "Pune")), DONE,
                       ai_calls(tool_call("rust developer", "", days=60)), DONE)
+    fake.script(ExtractionBatch, only_titles_containing("rust"))
     state, nodes, _ = go(auto_approve=True, ask=never_ask)
     brief = valid(state)
     assert nodes.count("broaden") == 2 and state["stats"].n_analysed == 1

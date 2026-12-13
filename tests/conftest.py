@@ -52,38 +52,62 @@ def keyword_extraction(messages) -> ExtractionBatch:
     return ExtractionBatch(extractions=out)
 
 
-FACT_LINE = re.compile(r"^(F\d+) \| (\S+) \|", re.M)
+FACT_LINE = re.compile(r"^(F\d+) \| ([^|]+?) \| ([^|]*?) \| n=([^|]*?) \| (\w+)(?: \| (directional))?$", re.M)
+COUNT_LABELS = {"postings_analysed", "market_total"}
 
 
 def fake_draft(messages) -> BriefDraft:
-    """A valid BriefDraft built only from the fact ids the prompt actually lists."""
-    facts = FACT_LINE.findall(_text(messages))
-    ids = {label: fid for fid, label in facts}
-    first = ids.get("postings_analysed") or facts[0][0]
-    second = next((ids[k] for k in ("market_total", "distinct_employers", "pay_disclosure_share") if k in ids),
-                  next((fid for fid, _ in facts if fid != first), first))
-    insights = [InsightDraft(dimension="demand", fact_ids=[first],
-                             statement=f"Fake prose: {{{first}}} relevant postings were analysed.")]
+    """A valid BriefDraft built only from the fact ids the prompt actually lists. Every insight states a finding
+    (never a bare count), each has its own main fact, the rationale cites two specific facts, the outlook is plain."""
+    rows = FACT_LINE.findall(messages[-1][1])
+    ids = {label.strip(): fid for fid, label, _d, _n, _c, _dir in rows}
+    directional = {fid for fid, _l, _d, _n, _c, flag in rows if flag}
+    first = ids.get("postings_analysed") or rows[0][0]
+    specific = [fid for fid, label, *_ in rows if label.strip() not in COUNT_LABELS and fid != first]
+    used: set[str] = set()
+    insights = []
+
+    def add(dimension, fact_ids, text):
+        insights.append(InsightDraft(dimension=dimension, fact_ids=fact_ids, statement=text))
+        used.add(fact_ids[0])
+
+    distinct = ids.get("distinct_employers")
+    if distinct:
+        add("demand", [distinct, first], f"Fake prose: {{{first}}} roles from {{{distinct}}} different employers.")
     conc = ids.get("employer_concentration")
     if conc:
-        insights.append(InsightDraft(dimension="demand", fact_ids=[conc],
-                                     statement=f"Fake prose: one employer holds {{{conc}}} of the roles."))
+        add("demand", [conc], f"Fake prose: one employer holds {{{conc}}} of the roles.")
     pay = ids.get("pay_median_annual") or ids.get("pay_min_annual")
     if pay:
-        insights.append(InsightDraft(dimension="compensation", fact_ids=[pay],
-                                     statement=f"Fake prose: stated annual pay centres on {{{pay}}}."))
-    skill = next((fid for fid, label in facts if label.startswith("skill:")), None) or ids.get("skills_coverage")
+        add("compensation", [pay], f"Fake prose: stated annual pay centres on {{{pay}}}.")
+    skill = next((fid for fid, label, *_ in rows if label.strip().startswith("skill:")), None) or ids.get("skills_coverage")
     if skill:
-        insights.append(InsightDraft(dimension="skills", fact_ids=[skill],
-                                     statement=f"Fake prose: the skills signal appears in {{{skill}}} of postings."))
-    other = ids.get("market_total") or first
-    while len(insights) < 3:
-        insights.append(InsightDraft(dimension="demand", fact_ids=[other],
-                                     statement=f"Fake prose: Adzuna lists {{{other}}} in total."))
+        word = "a directional hint" if skill in directional else "the skills picture"
+        add("skills", [skill], f"Fake prose: {word} appears in {{{skill}}} of postings.")
+    for fid in specific:                       # pad with other facts, one main fact each
+        if len(insights) >= 3:
+            break
+        if fid not in used:
+            add("demand", [fid], f"Fake prose: another figure worth knowing is {{{fid}}}.")
+    if not insights:                           # no data at all: the (exempt) no-data shape
+        add("demand", [first], f"Fake prose: {{{first}}} postings were studied.")
+    second = distinct or (specific[0] if specific else first)
+    cites = [fid for fid in (pay, skill, conc, distinct) if fid] + specific
+    pair = list(dict.fromkeys(cites))[:2] or [first]
     return BriefDraft(
         summary=f"Fake prose: {{{first}}} relevant postings were studied. A second finding is {{{second}}}.",
-        insights=insights, rationale=f"Fake prose: the title and skills follow the postings ({{{first}}}).",
-        outlook_reason="Fake prose: rated from demand signals only.")
+        insights=insights, rationale="Fake prose: the title follows " + " and ".join(f"{{{x}}}" for x in pair) + ".",
+        outlook_reason="Fake prose: demand looks steady for this role.")
+
+
+def only_titles_containing(word: str):
+    """A strict stand-in for the relevance check: a posting is relevant only if its title contains `word`."""
+    def respond(messages):
+        titles = {pid: title for pid, title, _ in POSTING_BLOCK.findall(messages[-1][1])}
+        got = keyword_extraction(messages)
+        return ExtractionBatch(extractions=[
+            e.model_copy(update={"is_relevant": word.lower() in titles[e.posting_id].lower()}) for e in got.extractions])
+    return respond
 
 
 class FakeLLM:

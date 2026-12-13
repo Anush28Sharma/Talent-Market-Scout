@@ -5,11 +5,12 @@ import httpx
 import pytest
 from langchain_core.messages import ToolMessage
 
-from tests.conftest import DONE, ai_calls, tool_call
+from tests.conftest import DONE, ai_calls, only_titles_containing, tool_call
 from scout import adzuna, cli
 from scout.graph import build_graph
+from scout.nodes.plan import _clean_plan
 from scout.processing.dedupe import dedupe
-from scout.schemas import ClarityAssessment, ParsedRequest, SearchPlan
+from scout.schemas import ClarityAssessment, ExtractionBatch, ParsedRequest, SearchPlan
 
 TAIL = ["compute_stats", "decide_outlook", "write_brief", "validate_brief", "render", "save_prefs"]
 BLR_REQ = ParsedRequest(role="Data Analyst", location="Bangalore", country_code="in")
@@ -53,10 +54,11 @@ def test_bangalore_runs_without_any_pause_and_counts_add_up(fake, offline_adzuna
     assert nodes.count("tools") == 3 and nodes.count("broaden") == 2 and nodes[-6:] == TAIL
     assert "extract_batch" in nodes and nodes.index("extract_batch") < nodes.index("merge_skills") < nodes.index("compute_stats")
     s = state["stats"]
-    assert (s.n_fetched, s.n_deduped, s.n_relevant) == (150, 47, 16)   # 3 identical pages collapse by dedupe
+    assert (s.n_fetched, s.n_deduped, s.n_relevant) == (150, 47, 21)   # 3 identical pages collapse by dedupe
+    assert (s.n_title_keep, s.n_title_uncertain, s.n_dropped_title) == (15, 6, 26)   # keep / uncertain (model decides) / drop
     assert s.market_count == 201 and s.pay_disclosed == 1 and s.pay_predicted_excluded == 0
     assert state["search_round"] == 2 and len(state["searches_run"]) == 3 and state["api_errors"] == []
-    assert "fetched 150, after dedupe 47, relevant by title 16" in state["brief_markdown"]
+    assert "fetched 150, after dedupe 47, relevant by title 21" in state["brief_markdown"]
     assert len(fake.agent_calls) == 6
 
 
@@ -108,10 +110,11 @@ def test_texas_clarify_pause_then_plan_review_then_fetch(fake, offline_adzuna):
     assert any("Search plan:" in line for line in out) and any('"Software Developer"' in line for line in out)
     assert state["clarify_rounds"] == 1 and state["plan_approved"] is True
     assert state["request"].role == "Software Engineer" and state["request"].location == "Austin"
-    assert state["stats"].n_fetched == 150 and state["stats"].n_relevant == 23
-    assert state["stats"].pay_disclosed == 10 and state["stats"].pay_predicted_excluded == 13   # predicted never counted as stated
-    assert state["api_errors"] == []                       # the ladder's queries were all seeded
-    assert sum("fallback ladder" in a for a in state["assumptions"]) == 2
+    # 36 of 47 unique postings are software-engineering titles (29 keep, 7 uncertain): Java/Salesforce developers included,
+    # so 36 >= 30 and the search does not need to broaden at all
+    assert state["stats"].n_fetched == 50 and state["stats"].n_relevant == 36 and "broaden" not in nodes
+    assert state["stats"].pay_disclosed == 14 and state["stats"].pay_predicted_excluded == 22   # predicted never counted as stated
+    assert state["api_errors"] == [] and state["search_round"] == 0
 
 
 def test_auto_approve_skips_the_plan_review(fake, offline_adzuna):
@@ -143,7 +146,7 @@ def test_invalid_plan_edit_keeps_the_original_and_logs_it(fake, offline_adzuna, 
 
     state, _, _ = go(ask=lambda p: bad)
 
-    assert state["plan"] == BLR_PLAN                                       # unchanged
+    assert state["plan"] == _clean_plan(BLR_PLAN, BLR_REQ)                  # the original (with the default exclusions), unchanged by the bad edit
     assert any("invalid" in a and "original plan was used" in a for a in state["assumptions"])
     assert state["plan_approved"] is True
 
@@ -158,14 +161,17 @@ def test_niche_role_broadens_twice_then_continues(fake, offline_adzuna):
     fake.script_agent(ai_calls(tool_call("rust developer", "Pune")), DONE,
                       ai_calls(tool_call("rust engineer", "Pune")), DONE,
                       ai_calls(tool_call("rust developer", "", days=60)), DONE)
+    fake.script(ExtractionBatch, only_titles_containing("rust"))           # a strict model: only Rust titles are relevant
 
     state, nodes, _ = go(auto_approve=True, ask=never_ask)
 
     assert nodes.count("broaden") == 2 and state["search_round"] == 2     # capped at MAX_BROADEN_RETRIES
     assert nodes[-6:] == TAIL                                             # then carries on with what it has
     s = state["stats"]
-    assert (s.n_fetched, s.n_deduped, s.n_relevant, s.market_count) == (9, 3, 1, 3)
-    assert [p.title for p in state["postings"]] == ["Rust Engineer - SWF - OT"]
+    assert (s.n_fetched, s.n_deduped, s.n_relevant, s.n_analysed, s.market_count) == (9, 3, 3, 1, 3)
+    assert (s.n_title_keep, s.n_title_uncertain, s.n_dropped_llm) == (0, 3, 2)   # all three were uncertain; the model kept one
+    assert [p.title for p in state["postings"]][0] == "Rust Engineer - SWF - OT"
+    assert sorted(e.posting_id for e in state["extractions"] if e.is_relevant) == [p.id for p in state["postings"] if "Rust" in p.title]
 
 
 def test_zero_postings_path_ends_with_a_valid_stub_brief(fake, offline_adzuna):
@@ -279,7 +285,7 @@ def test_api_failure_in_one_round_does_not_lose_postings_from_another(fake, offl
 
     state, _, _ = go(auto_approve=True, ask=never_ask)
 
-    assert state["stats"].n_relevant == 16 and len(state["api_errors"]) >= 1
+    assert state["stats"].n_relevant == 21 and len(state["api_errors"]) >= 1
     assert state["searches_run"][0].error is None and state["searches_run"][1].error is not None
 
 

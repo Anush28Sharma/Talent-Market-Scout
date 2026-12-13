@@ -52,6 +52,8 @@ class AgentState(TypedDict, total=False):
     n_fetched: int                      # raw postings across all searches (before dedupe)
     n_deduped: int                      # after dedupe, before the relevance filter
     dropped_titles: list[str]           # titles the title filter removed (audit trail)
+    uncertain_ids: list[str]            # postings the title filter could not decide: the model rules on these
+    n_title_keep: int                   # postings whose title is the role or in its family
     api_errors: Annotated[list[str], operator.add]
 
     # Analysis

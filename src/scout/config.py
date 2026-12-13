@@ -68,6 +68,9 @@ TIER_CHAIN = {"cheap": MODEL_CHAIN, "main": MODEL_CHAIN}
 PROVIDER_KEY_ENV = {"google_genai": "GOOGLE_API_KEY", "groq": "GROQ_API_KEY"}
 # A stalled API request must fail fast and move to the next model, never hang the run.
 LLM_TIMEOUT_SECONDS = 20
+# A 503 (overloaded) or a per-minute 429 is retried on the SAME model after these waits before falling back.
+# A daily-quota 429 is never retried: waiting cannot help.
+LLM_TRANSIENT_BACKOFF_SECONDS = (3, 8)
 LLM_CACHE_PATH = Path(__file__).resolve().parents[2] / ".cache" / "llm.sqlite"  # used only if LLM_CACHE=1
 
 # Graph limits (PLAN section 2).
@@ -75,7 +78,9 @@ MAX_CLARIFY_ROUNDS = 2
 MAX_BROADEN_RETRIES = 2
 MAX_TOOL_CALLS_PER_ROUND = 2  # fewer rounds = fewer LLM calls on the free tier
 MIN_RELEVANT_POSTINGS = 30
-BATCH_SIZE = 50  # postings per extract_batch call; fewer, bigger calls
+BATCH_SIZE = 25  # postings per extract_batch call on Gemini
+GROQ_EXTRACT_CHUNK = 12      # Groq has tight per-request token limits: smaller chunks...
+GROQ_EXCERPT_CHARS = 400     # ...and shorter excerpts
 
 # Clarity rule checks (PLAN section 4). Matching is on lowercase text.
 SENIORITY_WORDS = frozenset({"senior", "junior", "lead", "principal", "staff", "sr", "jr", "entry", "level"})
@@ -121,9 +126,10 @@ VAGUE_ANSWERS = frozenset({
 SKILL_FUZZY_THRESHOLD = 92
 
 # Title relevance filter: a title containing one of these is dropped unless the role itself asks for it.
-DEFAULT_TITLE_EXCLUSIONS = frozenset({
-    "intern", "internship", "trainee", "trainer", "apprentice", "sales", "telecaller", "recruiter",
-})
+DEFAULT_TITLE_EXCLUSIONS = frozenset({"intern", "internship", "trainee", "apprentice"})
+# What plan_search may exclude by default. Seniority words are never excluded unless the user asked.
+DEFAULT_PLAN_EXCLUSIONS = ("intern", "trainee", "apprentice")
+SENIORITY_EXCLUSION_WORDS = frozenset({"senior", "sr", "junior", "jr", "lead", "principal", "staff", "entry", "mid", "head"})
 
 # ---------------------------------------------------------------- pay normalisation (PLAN section 6)
 # Adzuna reports pay in the country's own currency.
@@ -166,7 +172,7 @@ OUTLOOK_HARD_SENIOR_SHARE = 0.5
 OUTLOOK_HARD_MARKET_COUNT = 50
 # Recency is NOT a rating signal: searches fetch the newest postings first, so posting age is biased.
 # Seniority only counts when enough postings have a known seniority.
-OUTLOOK_MIN_SENIORITY_KNOWN = 10
+OUTLOOK_MIN_SENIORITY_KNOWN = 10   # also gates the seniority fact and insight
 OUTLOOK_MIN_SENIORITY_COVERAGE = 0.5   # known / analysed
 OUTLOOK_COMPETITIVE_MARKET_COUNT = 200
 OUTLOOK_COMPETITIVE_EMPLOYERS = 20
@@ -187,7 +193,7 @@ SKILL_MIN_FUZZY_LEN = 5          # shorter names are only merged by the alias ta
 MAX_SKILLS_PER_POSTING = 15
 MAX_SKILL_NAME_LEN = 40
 TOP_SKILL_FACTS = 8              # skills that become facts the brief can cite
-MAX_LEAD_SKILLS = 6
+MAX_LEAD_SKILLS = 5
 
 # ---------------------------------------------------------------- brief writing + validation
 BRIEF_PRIMARY_ATTEMPTS = 2       # tries on the main model, errors fed back each time
@@ -196,6 +202,7 @@ SUMMARY_MIN_SENTENCES = 2
 SUMMARY_MAX_SENTENCES = 3
 
 # ---------------------------------------------------------------- skills: what counts as "in demand"
+LEAD_SKILL_DIRECTIONAL_MIN = 2   # below the bar but in this many postings: shown, labelled 'directional'
 LEAD_SKILL_MIN_POSTINGS = 3      # a skill must appear in at least this many analysed postings...
 LEAD_SKILL_MIN_SHARE = 0.10      # ...and in at least this share of them, else it is not a trend
 
@@ -207,11 +214,56 @@ SPREAD_RATIO = 0.8               # distinct employers / postings at or above thi
 SPREAD_MIN_POSTINGS = 10
 
 # ---------------------------------------------------------------- relevance
-# The model's relevance check may reject a posting that matched through a title VARIANT (e.g. a Business
-# Analyst for a Data Analyst search), but never one whose title matches the requested role itself.
-# Found on a live run: it rejected 'Data Operation Analyst' and 'Senior Analyst, Data Automation'.
-PROTECT_ROLE_TITLE_MATCHES = True
+# Three-way title filter: KEEP (the title is the role or one of its family: no model veto), DROP (nothing in
+# common) and UNCERTAIN (shares the role's job noun but not its words: the model decides).
+# A role is matched to a family only when the request IS that role ('software engineer'), never for a specialised
+# one ('rust developer'). Patterns are regexes run case-insensitively on the title.
+_LANG = (r"java|python|\.net|dotnet|c#|c\+\+|javascript|typescript|react|angular|vue|node(?:\.js)?|golang|ruby|php|kotlin|scala|rust"
+         r"|salesforce|saleforce|apex|android|ios|mobile|web|application|mern|mean|api|cloud|platform")
+ROLE_FAMILIES = [
+    {
+        "name": "software engineer",
+        "roles": ["software engineer", "software developer", "software development engineer", "sde", "swe",
+                  "backend engineer", "backend developer", "back end engineer", "back end developer",
+                  "frontend engineer", "frontend developer", "front end engineer", "front end developer",
+                  "full stack engineer", "full stack developer", "fullstack engineer", "fullstack developer",
+                  "web developer", "application developer"],
+        "patterns": [
+            r"software (?:development |dev )?(?:engineer|developer)\b",
+            r"(?:back ?end|front ?end|full ?stack)\s+(?:software\s+)?(?:engineer|developer)\b",
+            r"\bsde\b|\bswe\b",
+            rf"(?<![a-z0-9])(?:{_LANG})\s+(?:software\s+)?(?:engineer|developer)\b",
+            r"engineering lead|tech(?:nical)? lead|technical leader|lead (?:software )?engineer\b"
+            r"|(?:principal|staff) (?:software )?engineer\b",
+        ],
+        "not": r"manager|director|\bvp\b|vice president|head of|recruit",     # management titles are not the hire
+        "heads": ["engineer", "developer", "programmer"],
+    },
+    {
+        "name": "data analyst",
+        "roles": ["data analyst", "business data analyst", "analytics analyst", "bi analyst", "reporting analyst",
+                  "business intelligence analyst", "data operations analyst"],
+        "patterns": [
+            r"data analyst",
+            r"(?:business data|data operations?|analytics?|bi|business intelligence|reporting|insights?)\s+analyst",
+            r"analyst,?\s+(?:data|analytics|reporting|bi)\b",
+            r"\bdata\b.*\banalyst\b|\banalyst\b.*\bdata\b",
+        ],
+        "not": r"scientist|manager|director|\bvp\b|vice president|head of",
+        "heads": ["analyst"],
+    },
+]
 
 # ---------------------------------------------------------------- fetch volume
 PLAN_TARGET_DEFAULT = 150        # postings to fetch per query set (the plan's target)
 PLAN_TARGET_MIN = 100            # plan_search may never ask for less
+
+# Soft skills and generic phrases: never reported as skills, whether the matcher or the model produced them.
+GENERIC_SKILL_STOPLIST = frozenset({
+    "communication", "communication skills", "problem solving", "problem solving skills", "teamwork", "team work",
+    "collaboration", "leadership", "critical thinking", "time management", "attention to detail", "analytical skills",
+    "analytical thinking", "interpersonal skills", "stakeholder management", "stakeholder engagement",
+    "requirements gathering", "project management", "data quality", "data governance", "data analysis",
+    "data analytics", "reporting", "business intelligence", "problem-solving", "decision making", "adaptability",
+    "creativity", "work ethic", "customer service", "presentation skills", "documentation", "research",
+})

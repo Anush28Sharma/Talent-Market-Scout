@@ -35,7 +35,8 @@ def compute_stats(state):
         postings, extractions, pay,
         n_fetched=state.get("n_fetched", 0), n_deduped=state.get("n_deduped", 0),
         market_count=state.get("market_count"), now=now,
-        skill_counts=state.get("skill_counts", {}), dropped_titles=state.get("dropped_titles", []))
+        skill_counts=state.get("skill_counts", {}), dropped_titles=state.get("dropped_titles", []),
+        n_title_keep=state.get("n_title_keep"), uncertain_ids=state.get("uncertain_ids", []))
     facts, _ = build_facts(stats, analysed, pay, now, state.get("skill_counts"))
     return {"stats": stats, "facts": facts, "assumptions": notes}
 

@@ -82,6 +82,8 @@ def compute_market_stats(
     now: datetime,
     skill_counts: dict[str, list[str]] | None = None,
     dropped_titles: list[str] | None = None,
+    n_title_keep: int | None = None,
+    uncertain_ids: list[str] | None = None,
 ) -> MarketStats:
     """`postings` = title-relevant postings. `pay` must have been summarised over the analysed ones.
     `dropped_titles` = titles the title filter removed (for the audit trail)."""
@@ -147,6 +149,9 @@ def compute_market_stats(
         employer_spread=_share(len(counts), with_employer),
         n_with_skills=len(with_skills),
         skills_coverage=_share(len(with_skills), len(analysed)) if skill_counts is not None else None,
+        n_title_keep=len(postings) - len(uncertain_ids or []) if n_title_keep is None else n_title_keep,
+        n_title_uncertain=len(uncertain_ids or []),
+        whole_market_fetched=market_count is not None and n_fetched >= market_count > 0,
         n_dropped_title=len(dropped_titles or []),
         n_dropped_llm=len(llm_dropped),
         top_dropped_titles=[f"{title} x{n} ({stage})" for title, n, stage in audit],

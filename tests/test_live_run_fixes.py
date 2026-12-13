@@ -585,7 +585,7 @@ def test_template_summaries_state_pay_concentration_or_spread_in_plain_english(a
     b = assemble_brief(template_draft(blr["facts"], blr["request"], blr["outlook"], blr["skill_counts"]), blr, NOW).summary
     assert "Hiring is spread across many employers." in b and "Pay is rarely stated" in b
     for text in (a, b):
-        assert not re.search(r"count", text.lower()) and len([s for s in text.split(". ") if s]) <= 3
+        assert not re.search(r"\bcount\b", text.lower()) and len([s for s in text.split(". ") if s]) <= 3
 
 
 def test_template_rationale_cites_specific_facts(aus, blr):

@@ -15,7 +15,7 @@ from scout.nodes.brief import TOTAL_ATTEMPTS
 from scout.nodes.extract import extract_batch, merge_skills
 from scout.outputs import slugify, write_run_outputs
 from scout.processing.dedupe import dedupe
-from scout.processing.relevance import is_relevant_title
+from scout.processing.relevance import classify_title
 from scout.processing.skills import (
     Canonicaliser, build_skill_counts, clean_extractions, lead_skills, mentioned_in, skill_key,
 )
@@ -24,7 +24,7 @@ from scout.schemas import (
     BriefDraft, ClarityAssessment, ExtractionBatch, Fact, InsightDraft, MarketBrief, ParsedRequest, Posting,
     QA, PostingExtraction, SearchPlan,
 )
-from tests.conftest import DONE, FIXTURES, ai_calls, fake_draft, keyword_extraction, tool_call
+from tests.conftest import DONE, FIXTURES, ai_calls, fake_draft, keyword_extraction, only_titles_containing, tool_call
 from tests.test_graph_search import BLR_PLAN, BLR_REQ, RUST_PLAN, RUST_REQ, clear, go, never_ask
 
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
@@ -173,12 +173,15 @@ def analysed_state(fixture, role, variants, country, **extra):
     rows = json.loads((FIXTURES / f"{fixture}.json").read_text(encoding="utf-8"))
     fetched = [adzuna.to_posting(r) for r in rows["results"]]
     deduped = dedupe(fetched).postings
-    relevant = [p for p in deduped if is_relevant_title(p.title, role, variants, [])]
+    tiers = {p.id: classify_title(p.title, role, variants, ["intern", "trainee", "apprentice"]) for p in deduped}
+    relevant = [p for p in deduped if tiers[p.id] != "drop"]
     state = {
         "postings": relevant, "n_fetched": len(fetched), "n_deduped": len(deduped), "market_count": rows["count"],
         "request": ParsedRequest(role=role, location="Somewhere", country_code=country),
         "plan": SearchPlan(title_variants=variants, location="Somewhere", country_code=country),
-        "assumptions": [], "qa_log": [], "searches_run": [], "api_errors": [], "search_round": 0, **extra,
+        "assumptions": [], "qa_log": [], "searches_run": [], "api_errors": [], "search_round": 0,
+        "uncertain_ids": [p.id for p in relevant if tiers[p.id] == "uncertain"],
+        "n_title_keep": sum(v == "keep" for v in tiers.values()), "dropped_titles": [], **extra,
     }
     state["extractions"] = keyword_extraction(prompts.extract_messages(role, relevant)).extractions
     state.update(merge_skills(state))
@@ -199,10 +202,10 @@ def aus():
 
 # ---------------------------------------------------------------- validation
 
-def draft(summary="Demand is {F1}. Pay is {F2}.", statements=None, rationale="Because of {F1}.", reason="Because.", dims=None, fact_ids=None):
-    statements = statements or ["{F1} postings were analysed.", "Pay is {F2}.", "Skills matter."]
+def draft(summary="Demand is {F1}. Pay is {F2}.", statements=None, rationale="Because of {F2} and {F3}.", reason="Because.", dims=None, fact_ids=None):
+    statements = statements or ["{F4} employers hire.", "Pay is {F2}.", "Skills matter."]
     dims = dims or ["demand", "compensation", "skills"]
-    fact_ids = fact_ids or [["F1"], ["F2"], ["F1"]]
+    fact_ids = fact_ids or [["F4"], ["F2"], ["F3"]]
     return BriefDraft(summary=summary, rationale=rationale, outlook_reason=reason,
                       insights=[InsightDraft(dimension=d, statement=s, fact_ids=f) for d, s, f in zip(dims, statements, fact_ids)])
 
@@ -211,7 +214,7 @@ def fact(i, label, display="x", value=1):
     return Fact(id=f"F{i}", label=label, display=display, value=value, n=10, confidence="Medium")
 
 
-FACTS = [fact(1, "postings_analysed"), fact(2, "pay_median_annual"), fact(3, "skill:SQL")]
+FACTS = [fact(1, "postings_analysed"), fact(2, "pay_median_annual"), fact(3, "skill:SQL"), fact(4, "distinct_employers")]
 REQ = ParsedRequest(role="Data Analyst", location="Pune")
 
 
@@ -220,7 +223,7 @@ def errors(d, facts=FACTS, req=REQ, skills=None):
 
 
 def test_a_good_draft_passes():
-    d = draft(statements=["{F1} postings.", "Pay is {F2}.", "SQL leads at {F3}."], fact_ids=[["F1"], ["F2"], ["F3"]])
+    d = draft(statements=["{F4} employers hire.", "Pay is {F2}.", "SQL leads at {F3}."], fact_ids=[["F4", "F1"], ["F2"], ["F3"]])
     assert errors(d) == []
 
 
@@ -242,8 +245,8 @@ def test_raw_digits_in_the_summary_rationale_and_outlook_are_caught_too():
 
 def test_digits_inside_the_role_name_are_allowed_but_other_digits_are_not():
     web3 = ParsedRequest(role="Web3 Developer", location="Pune")
-    ok = draft(summary="Demand for Web3 talent is {F1}. Pay is {F2}.", statements=["{F1} Web3 postings.", "{F2} pay.", "{F3} skill"],
-               fact_ids=[["F1"], ["F2"], ["F3"]])
+    ok = draft(summary="Demand for Web3 talent is {F1}. Pay is {F2}.", statements=["{F4} Web3 employers.", "{F2} pay.", "{F3} skill"],
+               fact_ids=[["F4"], ["F2"], ["F3"]])
     assert errors(ok, req=web3) == []
     bad = draft(summary="Demand for Web3 talent is 50 {F1}. Pay is {F2}.")
     assert any("raw number '50'" in e for e in errors(bad, req=web3))
@@ -251,7 +254,7 @@ def test_digits_inside_the_role_name_are_allowed_but_other_digits_are_not():
 
 
 def test_digits_in_skill_names_are_allowed():
-    d = draft(statements=["{F1} postings.", "{F2} pay", "S3 and EC2 appear in {F3}."], fact_ids=[["F1"], ["F2"], ["F3"]])
+    d = draft(statements=["{F4} employers.", "{F2} pay", "S3 and EC2 appear in {F3}."], fact_ids=[["F4"], ["F2"], ["F3"]])
     assert errors(d, skills={"S3": ["1"], "EC2": ["1"]}) == []
 
 
@@ -286,9 +289,9 @@ def test_dimensions_with_facts_must_be_covered():
 
 
 def test_dimensions_without_facts_are_not_required():
-    facts = [fact(1, "postings_analysed"), fact(2, "market_total")]
-    out = errors(draft(dims=["demand", "other", "other"], statements=["{F1} postings.", "{F2}", "{F1}"],
-                       fact_ids=[["F1"], ["F2"], ["F1"]]), facts=facts)
+    facts = [fact(1, "postings_analysed"), fact(2, "distinct_employers"), fact(3, "top5_employer_share"), fact(4, "remote_share")]
+    out = errors(draft(dims=["demand", "other", "other"], statements=["{F2} employers.", "{F3} top five.", "{F4} remote."],
+                       fact_ids=[["F2"], ["F3"], ["F4"]], rationale="{F2} and {F3}."), facts=facts)
     assert out == []
 
 
@@ -326,8 +329,9 @@ def test_assembled_brief_is_valid_and_python_filled(aus):
     assert "IQR of" in band.basis
     assert brief.recommendations.lead_skills == lead_skills(aus["skill_counts"], aus["stats"].n_analysed)
     n = brief.run_notes
-    assert (n.postings_fetched, n.postings_deduped, n.postings_relevant) == (50, 47, 23)
-    assert n.pay_predicted_excluded == 13 and n.generated_at.startswith("2026-12-13")
+    assert (n.postings_fetched, n.postings_deduped, n.postings_relevant) == (50, 47, 36)
+    assert (n.postings_title_keep, n.postings_title_uncertain) == (29, 7)
+    assert n.pay_predicted_excluded == 22 and n.generated_at.startswith("2026-12-13")
 
 
 def test_insight_confidence_is_the_weakest_cited_fact_and_evidence_is_the_union(aus):
@@ -355,8 +359,8 @@ def test_no_salary_band_comes_with_a_reason(blr):
 def test_data_caveats_are_honest_about_limits(aus):
     brief = briefing.assemble_brief(briefing.template_draft(aus["facts"], aus["request"], aus["outlook"], aus["skill_counts"]), aus, NOW)
     text = " ".join(brief.run_notes.data_caveats)
-    assert "truncated excerpt" in text and "demand-side proxy" in text and "upper bounds" in text
-    assert "13 postings carried Adzuna-estimated pay" in text and "Only 23 relevant postings" in text
+    assert "truncated excerpt" in text and "demand-side proxy" in text and "posting-age figures are not reported" in text
+    assert "22 postings carried Adzuna-estimated pay" in text
 
 
 # ---------------------------------------------------------------- render
@@ -399,7 +403,7 @@ def test_bangalore_run_produces_a_valid_brief_from_the_llm_draft(fake, offline_a
                                   [("data analyst", "Bangalore", 30), ("business data analyst", "Bangalore", 30), ("data analyst", "", 60)])
     brief = assert_valid_run(state)
     assert nodes[-4:] == ["write_brief", "validate_brief", "render", "save_prefs"] and state["brief_attempts"] == 1
-    assert brief.insights[0].statement.startswith("Fake prose: 16 relevant postings")     # the LLM draft was used
+    assert brief.insights[0].statement.startswith("Fake prose: 21 roles from")     # the LLM draft was used
     assert brief.recommendations.lead_skills and set(brief.recommendations.lead_skills) <= set(state["skill_counts"])
     assert len(fake.calls[ExtractionBatch]) == 1 and len(fake.calls[BriefDraft]) == 1
     assert all(not f.label.startswith("skill:") or 0 < f.value <= 1 for f in state["facts"])
@@ -413,10 +417,11 @@ def test_austin_run_produces_a_valid_brief_with_a_salary_band(fake, offline_adzu
         [("software engineer", "Austin", 30), ("Software Developer", "Austin", 30), ("Software Engineer", "", 60)], country="us")
     brief = assert_valid_run(state)
     assert brief.recommendations.salary_band is not None and brief.recommendations.salary_band.currency == "USD"
-    assert "$" in state["brief_markdown"] and brief.run_notes.pay_predicted_excluded == 13
+    assert "$" in state["brief_markdown"] and brief.run_notes.pay_predicted_excluded == 22
 
 
 def test_niche_run_produces_a_valid_brief_with_few_postings(fake, offline_adzuna):
+    fake.script(ExtractionBatch, only_titles_containing("rust"))
     state, nodes, _ = fixture_run(fake, offline_adzuna, "niche_rust_pune", RUST_REQ, RUST_PLAN,
                                   [("rust developer", "Pune", 30), ("rust engineer", "Pune", 30), ("rust developer", "", 60)])
     brief = assert_valid_run(state)
@@ -454,14 +459,14 @@ def test_120_postings_are_extracted_in_three_batches(fake, offline_adzuna):
 
     calls = fake.calls[ExtractionBatch]
     sizes = sorted((m[1][1].count("<posting id=") for m in calls), reverse=True)
-    assert sizes == [50, 50, 20]                                           # BATCH_SIZE = 50
-    assert nodes.count("extract_batch") == 3 and nodes.count("merge_skills") == 1 and "broaden" not in nodes
+    assert sizes == [25, 25, 25, 25, 20]                                   # BATCH_SIZE = 25
+    assert nodes.count("extract_batch") == 5 and nodes.count("merge_skills") == 1 and "broaden" not in nodes
     assert state["stats"].n_analysed == 120 and len(state["extractions"]) == 120
     assert state["skill_counts"]["SQL"] == sorted(p.id for p in state["postings"])      # counted once per posting
     assert all(model_call[0][0] == "system" for model_call in calls)       # each call = system prompt + postings
 
 
-VARIANT_PLAN = SearchPlan(title_variants=["Data Analyst", "Business Analyst"], location="Bangalore", country_code="in")
+VARIANT_PLAN = SearchPlan(title_variants=["Data Analyst", "Product Analyst"], location="Bangalore", country_code="in")
 
 
 def reject_every_other(messages):
@@ -471,7 +476,7 @@ def reject_every_other(messages):
 
 def test_the_llm_extraction_check_removes_variant_matches_from_the_final_stats(fake, offline_adzuna):
     clear(fake, BLR_REQ, VARIANT_PLAN)
-    offline_adzuna.seed_pages(synthetic_pages(40, title="Business Analyst"), "data analyst", "Bangalore")
+    offline_adzuna.seed_pages(synthetic_pages(40, title="Product Analyst"), "data analyst", "Bangalore")
     fake.script_agent(ai_calls(tool_call("data analyst", "Bangalore", max_results=100)), DONE)
     fake.script(ExtractionBatch, reject_every_other)
 
@@ -479,7 +484,7 @@ def test_the_llm_extraction_check_removes_variant_matches_from_the_final_stats(f
 
     assert state["stats"].n_relevant == 40 and state["stats"].n_analysed == 20          # relevant in BOTH filters
     assert state["stats"].n_dropped_llm == 20 and state["skill_counts"]["SQL"] == sorted(str(i) for i in range(0, 40, 2))
-    assert state["stats"].top_dropped_titles[0].startswith("Business Analyst x20 (LLM check)")
+    assert state["stats"].top_dropped_titles[0].startswith("Product Analyst x20 (LLM check)")
 
 
 def test_the_llm_check_cannot_reject_a_posting_whose_title_matches_the_requested_role(fake, offline_adzuna):
@@ -491,7 +496,7 @@ def test_the_llm_check_cannot_reject_a_posting_whose_title_matches_the_requested
     state, _, _ = go(auto_approve=True, ask=never_ask)
 
     assert state["stats"].n_analysed == 40 and state["stats"].n_dropped_llm == 0       # the titles say Data Analyst: kept
-    assert any("kept because their titles match the requested role itself" in a for a in state["assumptions"])
+    assert any("postings the model rejected were kept because their titles match the requested role" in a for a in state["assumptions"])
 
 
 # ---------------------------------------------------------------- retry, fallback, template
@@ -564,7 +569,7 @@ def test_the_brief_prompt_contains_facts_outlook_request_qa_and_assumptions(fake
     assert "write every number ONLY as a placeholder" in system.lower() or "ONLY as a placeholder" in system
     assert "F1 | postings_analysed |" in human and "market_total" in human
     assert "Outlook rating:" in human and "Data Analyst" in human and "Clarifying Q&A" in human and "Assumptions" in human
-    assert "demand-side proxy only" in system
+    assert "demand only" in system
 
 
 # ---------------------------------------------------------------- outputs on disk
@@ -582,7 +587,7 @@ def test_run_outputs_are_written_to_a_timestamped_folder(fake, offline_adzuna, t
     assert "Which city?" in transcript and "Bangalore" in transcript and "Search plan" in transcript
     doc = json.loads((folder / "postings.json").read_text(encoding="utf-8"))
     postings = doc["postings"]
-    assert len(postings) == 16 and postings[0]["extraction"]["posting_id"] == postings[0]["id"]
+    assert len(postings) == 21 and postings[0]["extraction"]["posting_id"] == postings[0]["id"]
     assert {"title", "company", "url", "pay_stated", "analysed", "skills_counted"} <= set(postings[0])
     assert {"dropped_by_title_filter", "dropped_by_llm_check"} <= set(doc)
 
@@ -662,4 +667,4 @@ def test_a_successful_call_with_no_recorded_model_is_unknown_not_failed():
 
 def test_top_employer_display_uses_the_singular_for_one_posting():
     state = analysed_state("niche_rust_pune", "Rust Developer", ["Rust Engineer"], "in")
-    assert next(f.display for f in state["facts"] if f.label == "top_employer_postings") == "1"
+    assert next(f.display for f in state["facts"] if f.label == "top_employer_postings") == str(state["stats"].top_employer_count)

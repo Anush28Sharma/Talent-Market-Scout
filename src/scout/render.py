@@ -50,12 +50,17 @@ def brief_to_markdown(brief: MarketBrief) -> str:
     lines += ["## Recommendations", "", f"- **Job title:** {rec.job_title}"]
     if rec.salary_band:
         b = rec.salary_band
+        tag = f"; {b.confidence} confidence" if b.confidence else ""
         lines.append(f"- **Salary band ({b.period}):** {format_money(b.low, b.currency)} to "
-                     f"{format_money(b.high, b.currency)} ({b.basis})")
+                     f"{format_money(b.high, b.currency)} ({b.basis}{tag}; n={b.n})")
     else:
         lines.append("- **Salary band:** not available (see below)")
-    lines += [f"- **Lead skills:** {', '.join(rec.lead_skills) or 'none identified'}", "", rec.rationale, "",
-              "## Run notes", ""]
+    if rec.lead_skill_details:
+        skills = "; ".join(f"{s.name} ({'directional, ' if s.directional else ''}{s.confidence} confidence, "
+                           f"{plural(s.postings, 'posting')}, {round(s.share * 100)}%)" for s in rec.lead_skill_details)
+    else:
+        skills = "none identified (no skill appears in two or more postings)"
+    lines += [f"- **Lead skills:** {skills}", "", rec.rationale, "", "## Run notes", ""]
 
     if n.questions_and_answers:
         lines.append("**Clarifying questions**")
@@ -65,7 +70,8 @@ def brief_to_markdown(brief: MarketBrief) -> str:
     lines += [
         f"**Postings:** fetched {n.postings_fetched}, after dedupe {n.postings_deduped}, "
         f"relevant by title {n.postings_relevant}, analysed {n.postings_analysed}.",
-        f"**Relevance filters:** {n.postings_dropped_title_filter} removed by title, {n.postings_dropped_llm_check} by the model's check.",
+        f"**Relevance filter:** {n.postings_title_keep} kept by title, {n.postings_dropped_title_filter} dropped by title, "
+        f"{n.postings_title_uncertain} uncertain (the model kept {n.postings_uncertain_kept}, dropped {n.postings_dropped_llm_check}).",
         f"**Pay:** {n.pay_disclosed} with employer-stated pay; {n.pay_predicted_excluded} Adzuna-estimated salaries excluded.",
         f"**Searches:** {len(n.searches)} run, {n.retries_used} broadening rounds.", ""]
     for s in n.searches:

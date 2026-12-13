@@ -10,12 +10,18 @@ from scout.llm_cache import SQLiteCache
 from scout.schemas import ParsedRequest
 
 
+SLEEPS: list[float] = []
+DAILY = "429 RESOURCE_EXHAUSTED: Generate content requests per day limit exceeded"
+
+
 class GoogleQuota(Exception):
     """Stands in for RESOURCE_EXHAUSTED / HTTP 429."""
 
 
 @pytest.fixture(autouse=True)
 def keys(monkeypatch):
+    SLEEPS.clear()
+    monkeypatch.setattr(llm, "_sleep", SLEEPS.append)      # backoff waits cost nothing in tests, and are recorded
     monkeypatch.setenv("GOOGLE_API_KEY", "x")
     monkeypatch.setenv("GROQ_API_KEY", "x")
     monkeypatch.delenv("LLM_CACHE", raising=False)
@@ -79,7 +85,7 @@ def CHEAP_NAMES():
 
 def test_quota_error_moves_on_immediately_without_retrying_the_same_model(monkeypatch):
     calls = install(monkeypatch, {
-        "google_genai:gemini-3.5-flash-lite": [GoogleQuota("429 RESOURCE_EXHAUSTED")],
+        "google_genai:gemini-3.5-flash-lite": [GoogleQuota(DAILY)],
         "google_genai:gemini-3.6-flash": [OK],
         "groq:openai/gpt-oss-120b": [OK],
     })
@@ -89,7 +95,7 @@ def test_quota_error_moves_on_immediately_without_retrying_the_same_model(monkey
 
 
 def test_falls_all_the_way_to_groq(monkeypatch):
-    boom = GoogleQuota("429")
+    boom = GoogleQuota(DAILY)
     calls = install(monkeypatch, {n: [boom] for n in config.MODEL_CHAIN[:2]} | {config.MODEL_CHAIN[2]: [OK]})
     llm.run(ParsedRequest, [], node="n")
     assert len(calls) == 3 and llm.CALLS[0].model == "openai/gpt-oss-120b"
@@ -107,7 +113,7 @@ def test_malformed_output_is_retried_once_on_the_same_model(monkeypatch):
 
 
 def test_all_models_failing_raises_and_records_the_failure(monkeypatch):
-    install(monkeypatch, {n: [GoogleQuota("429")] for n in config.MODEL_CHAIN})
+    install(monkeypatch, {n: [GoogleQuota(DAILY)] for n in config.MODEL_CHAIN})
     with pytest.raises(GoogleQuota):
         llm.run(ParsedRequest, [], node="n")
     assert llm.CALLS[0].ok is False and llm.CALLS[0].model is None
@@ -239,7 +245,7 @@ def test_simulated_429_moves_to_the_next_model_with_real_chat_models(monkeypatch
 
 def test_429_on_every_google_model_ends_at_groq(monkeypatch):
     log = []
-    quota = QuotaError("429 RESOURCE_EXHAUSTED")
+    quota = QuotaError(DAILY)
     models = {n: _fake_chat([], fail_with=quota, log=log, name=n.split(":")[1]) for n in config.MODEL_CHAIN[:2]}
     models[config.MODEL_CHAIN[2]] = _fake_chat([GOOD_JSON], log=log, name="groq")
     _install_chat_models(monkeypatch, models)
@@ -266,7 +272,7 @@ def test_unparseable_reply_is_retried_on_the_same_model_not_the_next(monkeypatch
 def test_missing_key_models_are_never_called_even_on_429(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY")
     log = []
-    quota = QuotaError("429")
+    quota = QuotaError(DAILY)
     models = {n: _fake_chat([], fail_with=quota, log=log, name=n.split(":")[1]) for n in config.MODEL_CHAIN}
     _install_chat_models(monkeypatch, models)
 
@@ -275,3 +281,69 @@ def test_missing_key_models_are_never_called_even_on_429(monkeypatch):
 
     assert "openai/gpt-oss-120b" not in log and len(log) == 2   # Groq skipped: no key set
     assert llm.CALLS[0].ok is False
+
+
+# ---- same-model backoff for 503 / per-minute 429 (3 s, then 8 s), then fall back
+
+
+class Overloaded(Exception):
+    pass
+
+
+def test_a_503_is_retried_on_the_same_model_after_3_then_8_seconds(monkeypatch):
+    calls = install(monkeypatch, {config.MODEL_CHAIN[0]: [Overloaded("503 UNAVAILABLE: high demand"), Overloaded("503 UNAVAILABLE"), OK],
+                                  config.MODEL_CHAIN[1]: [OK], config.MODEL_CHAIN[2]: [OK]})
+    assert llm.run(ParsedRequest, [], node="n") == OK
+    assert calls == [config.MODEL_CHAIN[0]] * 3 and SLEEPS == [3, 8]                 # same model, waits 3 s then 8 s
+    assert llm.CALLS[0].model == "gemini-3.5-flash-lite"
+
+
+def test_after_two_retries_a_still_overloaded_model_is_given_up_on(monkeypatch):
+    calls = install(monkeypatch, {config.MODEL_CHAIN[0]: [Overloaded("503 UNAVAILABLE")], config.MODEL_CHAIN[1]: [OK],
+                                  config.MODEL_CHAIN[2]: [OK]})
+    assert llm.run(ParsedRequest, [], node="n") == OK
+    assert calls == [config.MODEL_CHAIN[0]] * 3 + [config.MODEL_CHAIN[1]] and SLEEPS == [3, 8]
+    assert llm.CALLS[0].model == "gemini-3.6-flash"
+
+
+def test_a_per_minute_429_is_retried_but_a_daily_quota_429_is_not(monkeypatch):
+    calls = install(monkeypatch, {config.MODEL_CHAIN[0]: [Overloaded("429 RESOURCE_EXHAUSTED: rate limit, retry in 20s"), OK],
+                                  config.MODEL_CHAIN[1]: [OK], config.MODEL_CHAIN[2]: [OK]})
+    llm.run(ParsedRequest, [], node="n")
+    assert calls == [config.MODEL_CHAIN[0]] * 2 and SLEEPS == [3]
+
+    SLEEPS.clear()
+    calls = install(monkeypatch, {config.MODEL_CHAIN[0]: [Overloaded(DAILY)], config.MODEL_CHAIN[1]: [OK], config.MODEL_CHAIN[2]: [OK]})
+    llm.run(ParsedRequest, [], node="n")
+    assert calls == [config.MODEL_CHAIN[0], config.MODEL_CHAIN[1]] and SLEEPS == []        # waiting cannot help: next model at once
+
+
+@pytest.mark.parametrize("error,transient", [
+    ("503 UNAVAILABLE. This model is currently experiencing high demand", True),
+    ("Error 503: The model is overloaded", True), ("429 Too Many Requests: rate limit exceeded", True),
+    ("429 RESOURCE_EXHAUSTED: Quota exceeded, GenerateRequestsPerDayPerProjectPerModel-FreeTier", False),
+    ("429 RESOURCE_EXHAUSTED: requests per day limit exceeded", False),
+    ("Daily limit reached", False), ("401 invalid api key", False), ("ValueError: bad schema", False),
+    ("504 DEADLINE_EXCEEDED", False),
+])
+def test_which_errors_count_as_transient(error, transient):
+    assert llm.is_transient(Exception(error)) is transient
+
+
+def test_other_errors_do_not_wait_at_all(monkeypatch):
+    calls = install(monkeypatch, {config.MODEL_CHAIN[0]: [RuntimeError("boom")], config.MODEL_CHAIN[1]: [OK], config.MODEL_CHAIN[2]: [OK]})
+    llm.run(ParsedRequest, [], node="n")
+    assert calls == [config.MODEL_CHAIN[0], config.MODEL_CHAIN[1]] and SLEEPS == []
+
+
+def test_the_backoff_is_configured_as_3_then_8_seconds():
+    assert config.LLM_TRANSIENT_BACKOFF_SECONDS == (3, 8)
+
+
+def test_providers_filter_limits_a_call_to_one_provider(monkeypatch):
+    assert llm.available_models("cheap", ("groq",)) == ["groq:openai/gpt-oss-120b"]
+    assert llm.available_models("cheap", ("google_genai",)) == config.MODEL_CHAIN[:2]
+    monkeypatch.delenv("GROQ_API_KEY")
+    assert llm.available_models("cheap", ("groq",)) == []
+    with pytest.raises(RuntimeError, match="No LLM API key"):
+        llm.structured(ParsedRequest, providers=("groq",))

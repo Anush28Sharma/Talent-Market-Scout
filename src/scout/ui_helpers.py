@@ -4,7 +4,7 @@ from collections import Counter
 
 from langchain_core.messages import AIMessage
 
-from scout.processing.skills import qualifying_skills
+from scout.processing.skills import lead_skill_rows
 
 # The pipeline as the user sees it: five stages, each covering several graph nodes.
 STAGES: list[tuple[str, set[str]]] = [
@@ -116,11 +116,11 @@ def kpi_cards(state) -> list[dict]:
     ]
 
 
-def skill_rows(state, limit: int = 10) -> list[dict]:
-    """Skills that count as in demand: in >= 3 analysed postings AND >= 10% of them (once per posting)."""
+def skill_rows(state, limit: int = 5) -> list[dict]:
+    """The lead skills: top 5 by postings, each in >= 2 analysed postings; below 3 postings / 10% they are 'directional'."""
     n = state["stats"].n_analysed
-    return [{"skill": name, "share": len(ids) / n, "postings": len(ids)}
-            for name, ids in list(qualifying_skills(state.get("skill_counts", {}), n).items())[:limit]]
+    return [{"skill": r["name"], "share": r["share"], "postings": r["postings"], "directional": r["directional"],
+             "confidence": r["confidence"]} for r in lead_skill_rows(state.get("skill_counts", {}), n)[:limit]]
 
 
 def employer_rows(state) -> list[dict]:

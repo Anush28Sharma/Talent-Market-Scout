@@ -19,7 +19,23 @@ def _is_abbreviation(variant: str, role: str) -> bool:
     return " " not in v and len(v) <= 4 and v.lower() != (role or "").strip().lower()
 
 
-def _clean_plan(plan: SearchPlan, req: ParsedRequest) -> SearchPlan:
+def _exclusions(plan: SearchPlan, req: ParsedRequest, user_text: str) -> list[str]:
+    """Only intern/trainee/apprentice by default. Any other excluded word must come from the user's own words,
+    and a seniority word ('senior', 'lead'...) is never excluded unless the user asked for it."""
+    said = set(user_text.lower().replace(",", " ").split())
+    kept = []
+    for word in plan.exclusions:
+        w = word.strip().lower()
+        if not w or w in kept:
+            continue
+        if w in config.SENIORITY_EXCLUSION_WORDS and not (req.seniority or w in said):
+            continue
+        if w in config.DEFAULT_PLAN_EXCLUSIONS or w in said:
+            kept.append(w)
+    return kept or list(config.DEFAULT_PLAN_EXCLUSIONS)
+
+
+def _clean_plan(plan: SearchPlan, req: ParsedRequest, user_text: str = "") -> SearchPlan:
     """Make the plan agree with the request: role first, request's place and country win, no abbreviations,
     and a fetch target of at least PLAN_TARGET_MIN."""
     variants: list[str] = []
@@ -28,6 +44,7 @@ def _clean_plan(plan: SearchPlan, req: ParsedRequest) -> SearchPlan:
             variants.append(v.strip())
     return plan.model_copy(update={
         "target": min(max(plan.target, config.PLAN_TARGET_MIN), config.ADZUNA_MAX_RESULTS),
+        "exclusions": _exclusions(plan, req, user_text),
         "title_variants": variants[:4] or [plan.location],
         "location": (req.location or plan.location or "").strip(),
         "country_code": (req.country_code or plan.country_code or "").strip().lower(),
@@ -39,7 +56,7 @@ def default_plan(req: ParsedRequest, raw_request: str = "") -> SearchPlan:
     role = req.role or raw_request.split(",")[0].strip() or "jobs"
     return SearchPlan(
         title_variants=[role], location=req.location or "", country_code=(req.country_code or "").lower(),
-        target=config.PLAN_TARGET_DEFAULT)
+        target=config.PLAN_TARGET_DEFAULT, exclusions=list(config.DEFAULT_PLAN_EXCLUSIONS))
 
 
 def plan_search(state):
@@ -52,7 +69,7 @@ def plan_search(state):
         plan = default_plan(req, state.get("raw_request", ""))
         notes.append(f"LLM failed at plan_search ({type(e).__name__}: {str(e)[:150]}); searching the role as written")
     return {
-        "plan": _clean_plan(plan, req),
+        "plan": _clean_plan(plan, req, " ".join([state.get("raw_request", ""), *[x.a for x in state.get("qa_log", [])]])),
         "plan_approved": bool(state.get("auto_approve")),
         "assumptions": notes,
         "search_round": 0,

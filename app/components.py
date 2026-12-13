@@ -102,15 +102,20 @@ def insights(items) -> str:
 
 
 def recommendations(rec) -> str:
-    band = "Not enough stated salaries for a band"
+    band, band_meta = "Not enough stated salaries for a band", ""
     if rec.salary_band:
         b = rec.salary_band
         band = f"{format_money(b.low, b.currency)} to {format_money(b.high, b.currency)}"
-    skills = "".join(chip(s, "skill") for s in rec.lead_skills) or '<span style="color:var(--mut)">None identified</span>'
+        band_meta = f'<div class="chips" style="margin:.1rem 0 1rem">{conf_chip(b.confidence)}{chip(f"n={b.n}")}</div>'
+    skills = "".join(
+        f'<span class="chip skill" title="{e(str(s.postings))} postings">{e(s.name)} '
+        f'<span style="color:var(--mut);font-weight:500">{"directional · " if s.directional else ""}{e(s.confidence)}</span></span>'
+        for s in rec.lead_skill_details
+    ) or '<span style="color:var(--mut)">None identified: no skill appears in two or more postings</span>'
     return (
         '<div class="card"><div class="eyebrow">Recommended job title</div>'
         f'<div style="font-size:1.35rem;font-weight:750;margin-bottom:1rem">{e(rec.job_title)}</div>'
-        f'<div class="eyebrow">Salary band (annual)</div><div style="font-size:1.15rem;font-weight:700;margin-bottom:1rem">{e(band)}</div>'
+        f'<div class="eyebrow">Salary band (annual)</div><div style="font-size:1.15rem;font-weight:700;margin-bottom:.4rem">{e(band)}</div>{band_meta or "<div style=margin-bottom:1rem></div>"}'
         f'<div class="eyebrow">Lead with these skills</div><div class="chips" style="margin-bottom:1rem">{skills}</div>'
         f'<div style="color:var(--mut);font-size:.9rem;line-height:1.55">{e(rec.rationale)}</div></div>')
 

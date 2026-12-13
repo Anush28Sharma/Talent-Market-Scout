@@ -115,6 +115,7 @@ class Fact(BaseModel):
     n: int | None = None                     # observations behind it
     confidence: Confidence | None = None
     evidence_ids: list[str] = Field(default_factory=list)  # posting ids
+    directional: bool = False                # a skill below the 'in demand' bar, shown but labelled directional
 
 
 class EmployerCount(BaseModel):
@@ -162,8 +163,11 @@ class MarketStats(BaseModel):
     n_with_skills: int = 0                        # analysed postings with at least one identified skill
     skills_coverage: float | None = None
     # audit: what the two relevance filters removed
+    n_title_keep: int = 0                         # title is the role or in its family (no model veto)
+    n_title_uncertain: int = 0                    # the model decided these
     n_dropped_title: int = 0
-    n_dropped_llm: int = 0
+    n_dropped_llm: int = 0                        # uncertain postings the model rejected
+    whole_market_fetched: bool = False            # every posting Adzuna lists for the query was fetched
     top_dropped_titles: list[str] = Field(default_factory=list)   # "Title xN (stage)", top 10
     # mix (from extractions when present; otherwise counted as unknown)
     seniority_mix: dict[str, int] = Field(default_factory=dict)
@@ -214,12 +218,23 @@ class SalaryBand(BaseModel):
     currency: str
     period: Literal["annual", "monthly"]
     basis: str                                # "IQR of 41 disclosed postings"
+    confidence: Confidence | None = None      # how far to trust the band (sample size and spread)
+    n: int = 0                                # postings with usable stated pay behind it
+
+
+class LeadSkill(BaseModel):
+    name: str
+    postings: int                             # analysed postings that name it
+    share: float
+    confidence: Confidence
+    directional: bool = False                 # below the "in demand" bar (3 postings and 10%): a hint, not a trend
 
 
 class Recommendations(BaseModel):
     job_title: str
     salary_band: SalaryBand | None = None     # None, with a reason in rationale, when n < 4
-    lead_skills: list[str] = Field(default_factory=list, max_length=6)
+    lead_skills: list[str] = Field(default_factory=list, max_length=6)       # names, strongest first
+    lead_skill_details: list[LeadSkill] = Field(default_factory=list, max_length=6)
     rationale: str
 
 
@@ -236,6 +251,9 @@ class RunNotes(BaseModel):
     postings_deduped: int = 0
     postings_relevant: int = 0
     postings_analysed: int = 0
+    postings_title_keep: int = 0
+    postings_title_uncertain: int = 0
+    postings_uncertain_kept: int = 0
     postings_dropped_title_filter: int = 0
     postings_dropped_llm_check: int = 0
     top_dropped_titles: list[str] = Field(default_factory=list)

@@ -370,22 +370,29 @@ def test_parse_created():
 
 # ---------------------------------------------------------------- the fact registry
 
-def facts_for(postings, extractions=(), currency="USD"):
+def facts_for(postings, extractions=(), currency="USD", market_count=321):
     pay = summarise_pay(postings, currency)
     s = compute_market_stats(postings, list(extractions), pay, n_fetched=len(postings), n_deduped=len(postings),
-                             market_count=321, now=NOW)
+                             market_count=market_count, now=NOW)
     facts, ids = build_facts(s, postings, pay, NOW)
     return {f.label: f for f in facts}, ids, s
 
 
 def test_facts_have_stable_sequential_ids_and_evidence():
     ps = [P(i, 1_000_000 + i * 100_000, 1_100_000 + i * 100_000, company=f"Co{i}", days_ago=i) for i in range(6)]
-    facts, ids, _ = facts_for(ps, currency="INR")
+    facts, ids, _ = facts_for(ps, currency="INR", market_count=6)               # all 6 matches fetched: recency is reportable
     assert [f.id for f in facts.values()] == [f"F{i}" for i in range(1, len(facts) + 1)]
     med = facts["pay_median_annual"]
     assert med.n == 6 and med.evidence_ids == [p.id for p in ps] and med.display.startswith("₹")
     assert facts["share_posted_7d"].evidence_ids == ["0", "1", "2", "3", "4", "5"]
-    assert ids["market_total"] == facts["market_total"].id and facts["market_total"].display == "321"
+    assert ids["market_total"] == facts["market_total"].id and facts["market_total"].display == "6"
+
+
+def test_recency_facts_exist_only_when_the_whole_market_was_fetched():
+    ps = [P(i, company=f"Co{i}", days_ago=i) for i in range(6)]
+    assert not {"share_posted_7d", "share_posted_14d", "median_posting_age_days"} & set(facts_for(ps, market_count=321)[0])
+    assert {"share_posted_7d", "share_posted_14d", "median_posting_age_days"} <= set(facts_for(ps, market_count=6)[0])
+    assert facts_for(ps, market_count=6)[2].whole_market_fetched and not facts_for(ps, market_count=None)[2].whole_market_fetched
 
 
 def test_pay_facts_for_a_band():
@@ -438,12 +445,23 @@ def test_top_employer_confidence_needs_three_postings():
 
 
 def test_mix_facts_appear_only_with_extractions():
-    ps = [P(1), P(2)]
+    ps = [P(i, company=f"C{i}") for i in range(12)]
     assert "senior_share" not in facts_for(ps)[0]
-    ex = [PostingExtraction(posting_id="1", is_relevant=True, seniority="senior"),
-          PostingExtraction(posting_id="2", is_relevant=True, seniority="junior")]
+    ex = [PostingExtraction(posting_id=str(i), is_relevant=True, seniority="senior" if i % 2 else "junior") for i in range(12)]
     facts, _, _ = facts_for(ps, ex)
-    assert facts["senior_share"].display == "50%" and facts["senior_share"].n == 2
+    assert facts["senior_share"].display == "50%" and facts["senior_share"].n == 12
+
+
+@pytest.mark.parametrize("known,total,present", [
+    (10, 20, True),        # exactly 10 known and half the postings
+    (9, 12, False),        # high coverage but fewer than 10 known
+    (10, 21, False),       # 10 known but under half
+    (2, 2, False),         # a tiny sample, fully known
+])
+def test_the_seniority_fact_needs_ten_known_levels_covering_half_the_postings(known, total, present):
+    ps = [P(i, company=f"C{i}") for i in range(total)]
+    ex = [PostingExtraction(posting_id=str(i), is_relevant=True, seniority="senior" if i < known else "unknown") for i in range(total)]
+    assert ("senior_share" in facts_for(ps, ex)[0]) is present
 
 
 def test_signal_fact_ids_maps_outlook_signals_to_facts():

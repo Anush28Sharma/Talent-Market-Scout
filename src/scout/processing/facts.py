@@ -10,7 +10,7 @@ from scout import config
 from scout.processing.confidence import confidence, employer_consistent, pay_consistent, skill_consistent
 from scout.processing.dedupe import norm_company
 from scout.processing.salary import PaySummary
-from scout.processing.skills import postings_with_any_skill, qualifying_skills
+from scout.processing.skills import lead_skill_rows, postings_with_any_skill
 from scout.processing.stats import is_concentrated, is_staffing, parse_created
 from scout.schemas import Fact, MarketStats, Posting
 
@@ -60,9 +60,9 @@ class _Registry:
         self.facts: list[Fact] = []
         self.ids: dict[str, str] = {}   # label -> id
 
-    def add(self, label, value, display, n=None, conf=None, evidence=None) -> None:
+    def add(self, label, value, display, n=None, conf=None, evidence=None, directional=False) -> None:
         fact = Fact(id=f"F{len(self.facts) + 1}", label=label, value=value, display=display, n=n,
-                    confidence=conf, evidence_ids=list(evidence or []))
+                    confidence=conf, evidence_ids=list(evidence or []), directional=directional)
         self.facts.append(fact)
         self.ids[label] = fact.id
 
@@ -105,8 +105,9 @@ def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, no
         r.add("staffing_agency_share", stats.staffing_share, format_pct(stats.staffing_share), n, confidence(n),
               [p.id for p in analysed if norm_company(p.company) and is_staffing(p.company)])
 
-    # recency
-    if stats.n_dated:
+    # recency: only meaningful when the WHOLE market was fetched. Otherwise the sample is the newest postings and
+    # "posted this week" is near 100% whatever the market is like, so no fact exists for a brief to lean on.
+    if stats.n_dated and stats.whole_market_fetched:
         def within(days):
             out = []
             for p in analysed:
@@ -151,12 +152,13 @@ def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, no
     if n and stats.skills_coverage is not None:
         with_skills = postings_with_any_skill(skill_counts or {})
         r.add("skills_coverage", stats.skills_coverage, format_pct(stats.skills_coverage), n, confidence(n), with_skills)
-    for name, posting_ids in list(qualifying_skills(skill_counts or {}, n).items())[: config.TOP_SKILL_FACTS]:
-        share = len(posting_ids) / n
-        r.add(f"skill:{name}", share, format_pct(share), n, confidence(n, skill_consistent(share)), posting_ids)
+    for row in lead_skill_rows(skill_counts or {}, n):     # top 5 by postings, each in >= 2; below the bar = directional
+        r.add(f"skill:{row['name']}", row["share"], format_pct(row["share"]), n, row["confidence"], row["evidence_ids"],
+              directional=row["directional"])
 
     # mix (only when LLM extractions provided it)
-    if stats.senior_share is not None:
+    if (stats.senior_share is not None and stats.n_seniority_known >= config.OUTLOOK_MIN_SENIORITY_KNOWN
+            and stats.n_seniority_known / n >= config.OUTLOOK_MIN_SENIORITY_COVERAGE):   # >= 10 known AND >= 50% coverage
         r.add("senior_share", stats.senior_share, format_pct(stats.senior_share), stats.n_seniority_known,
               confidence(stats.n_seniority_known))
     if stats.remote_share is not None:

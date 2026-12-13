@@ -69,11 +69,12 @@ def test_route_after_collect_with_no_postings_after_the_retries_goes_straight_to
 
 @pytest.mark.parametrize("n,rnd,sizes", [
     (5, config.MAX_BROADEN_RETRIES, [5]),                         # retries used up: carry on with what we have
-    (config.MIN_RELEVANT_POSTINGS, 0, [30]),                      # enough
-    (50, 0, [50]),
-    (51, 0, [50, 1]),
-    (120, 0, [50, 50, 20]),                                       # three batches
-    (500, 0, [50] * 10),
+    (config.MIN_RELEVANT_POSTINGS, 0, [25, 5]),                   # enough; batches of 25
+    (25, config.MAX_BROADEN_RETRIES, [25]),                       # fewer than 30 but retries used up: one batch
+    (50, 0, [25, 25]),
+    (51, 0, [25, 25, 1]),
+    (120, 0, [25, 25, 25, 25, 20]),                               # five batches
+    (500, 0, [25] * 20),
 ])
 def test_route_after_collect_fans_out_one_send_per_batch(n, rnd, sizes):
     postings = [posting(i) for i in range(n)]
@@ -90,7 +91,7 @@ def test_route_after_validate():
 
 
 def test_config_limits_were_reduced_for_the_free_tier():
-    assert config.MAX_TOOL_CALLS_PER_ROUND == 2 and config.BATCH_SIZE == 50 and config.MAX_BROADEN_RETRIES == 2
+    assert config.MAX_TOOL_CALLS_PER_ROUND == 2 and config.BATCH_SIZE == 25 and config.MAX_BROADEN_RETRIES == 2
 
 
 # ---------------------------------------------------------------- review_plan

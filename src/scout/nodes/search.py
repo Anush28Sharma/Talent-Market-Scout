@@ -10,7 +10,7 @@ from langgraph.prebuilt import ToolNode
 from scout import config, llm, prompts
 from scout.adzuna import search_jobs
 from scout.processing.dedupe import dedupe
-from scout.processing.relevance import is_relevant_title
+from scout.processing.relevance import classify_title
 from scout.schemas import SearchPlan, SearchRecord
 
 TOOLS = [search_jobs]
@@ -134,14 +134,16 @@ def collect(state):
     plan: SearchPlan = state["plan"]
     request = state["request"]
     deduped = dedupe(all_postings).postings
-    relevant = [p for p in deduped if is_relevant_title(
-        p.title, request.role or plan.title_variants[0], plan.title_variants, plan.exclusions)]
+    role = request.role or plan.title_variants[0]
+    tier = {p.id: classify_title(p.title, role, plan.title_variants, plan.exclusions) for p in deduped}
+    relevant = [p for p in deduped if tier[p.id] != "drop"]          # keep + uncertain (the model rules on uncertain)
 
-    kept_ids = {p.id for p in relevant}
     new_records = records[len(state.get("searches_run", [])):]  # earlier rounds are already recorded
     return {
         "postings": relevant,
-        "dropped_titles": [p.title for p in deduped if p.id not in kept_ids],   # audit: removed by the title filter
+        "dropped_titles": [p.title for p in deduped if tier[p.id] == "drop"],   # audit: removed by the title filter
+        "uncertain_ids": [p.id for p in relevant if tier[p.id] == "uncertain"],
+        "n_title_keep": sum(1 for p in relevant if tier[p.id] == "keep"),
         "n_fetched": len(all_postings),
         "n_deduped": len(deduped),
         "market_count": market_count,
