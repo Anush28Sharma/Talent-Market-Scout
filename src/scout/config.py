@@ -87,3 +87,8 @@ VAGUE_ANSWERS = frozenset({
 
 # Skill canonicalisation uses an alias table + rapidfuzz only (no LLM call): fewer calls per run.
 SKILL_FUZZY_THRESHOLD = 92
+
+# Title relevance filter: a title containing one of these is dropped unless the role itself asks for it.
+DEFAULT_TITLE_EXCLUSIONS = frozenset({
+    "intern", "internship", "trainee", "trainer", "apprentice", "sales", "telecaller", "recruiter",
+})
