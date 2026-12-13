@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "talent-market-scout"
 version = "0.1.0"
 description = "LangGraph agent: hiring request to evidence-backed market brief using Adzuna job data."
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "langgraph>=1.0",
     "langchain>=1.0",
