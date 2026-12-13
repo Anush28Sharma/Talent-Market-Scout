@@ -221,3 +221,14 @@ def test_a_zero_disclosure_summary_still_cites_the_pay_fact():
     st = analysed_state("niche_rust_pune", "Rust Developer", ["Rust Engineer"], "in")
     d = draft_of(st)
     assert validate_draft(d, st["facts"], st["request"], st["skill_counts"], rating=st["outlook"].rating) == []
+
+
+def test_a_total_of_one_is_worded_in_the_singular():
+    assert merge_numbered_notes(["1 postings the model rejected were kept because their titles match the requested role"]) == \
+        ["1 posting the model rejected was kept because their titles match the requested role"]
+    assert merge_numbered_notes(["1 extracted skills were not found in the posting text and were dropped"]) == \
+        ["1 extracted skill was not found in the posting text and was dropped"]
+
+
+def test_bare_ai_is_not_a_skill():
+    assert "ai" in config.GENERIC_SKILL_STOPLIST and "generative ai" not in config.GENERIC_SKILL_STOPLIST

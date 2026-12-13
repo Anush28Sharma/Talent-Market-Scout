@@ -266,4 +266,5 @@ GENERIC_SKILL_STOPLIST = frozenset({
     "requirements gathering", "project management", "data quality", "data governance", "data analysis",
     "data analytics", "reporting", "business intelligence", "problem-solving", "decision making", "adaptability",
     "creativity", "work ethic", "customer service", "presentation skills", "documentation", "research",
+    "ai", "artificial intelligence", "analytics", "data", "technology", "software",
 })

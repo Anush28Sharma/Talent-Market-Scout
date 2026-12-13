@@ -379,7 +379,18 @@ def merge_numbered_notes(notes: list[str]) -> list[str]:
             order.append(key)
             totals[key] = 0
         totals[key] += int(m.group(1)) if m else 0
-    return [k if "{n}" not in k else k.replace("{n}", str(totals[k]), 1) for k in order]
+    out = []
+    for k in order:
+        if "{n}" not in k:
+            out.append(k)
+            continue
+        text = k.replace("{n}", str(totals[k]), 1)
+        if totals[k] == 1:                                    # 1 posting was, not "1 postings were"
+            for plural_form, singular in (("1 postings the model rejected were kept", "1 posting the model rejected was kept"),
+                                          ("1 extracted skills were not found in the posting text and were dropped", "1 extracted skill was not found in the posting text and was dropped")):
+                text = text.replace(plural_form, singular)
+        out.append(text)
+    return out
 
 
 def _weakest(levels: list[str | None]) -> str | None:
