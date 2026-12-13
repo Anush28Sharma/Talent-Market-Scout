@@ -1,0 +1,99 @@
+{
+ "__CLASS__": "Adzuna::API::Response::JobSearchResults",
+ "results": [
+  {
+   "description": "Job Title: Rust Engineer Role Summary We are looking for a full-stack engineer with strong Rust backend skills, graph and modeling experience, and solid web frontend expertise in React and TypeScript, for an automotive E/E architecture and traceability platform. The role requires experience with GraphQL, validation logic, parsing or scanner pipelines, and data-heavy UI development, plus familiarity with automotive E/E concepts (AUTOSAR, ECU/signal architecture), Bazel-based builds, and Zuul CI/\u2026",
+   "salary_is_predicted": "0",
+   "title": "Rust Engineer - SWF - OT",
+   "__CLASS__": "Adzuna::API::Response::Job",
+   "id": "6001463597",
+   "longitude": 73.84735,
+   "contract_time": "full_time",
+   "created": "2026-12-12T22:36:21Z",
+   "latitude": 18.5062,
+   "location": {
+    "area": [
+     "India",
+     "Maharashtra",
+     "Pune"
+    ],
+    "__CLASS__": "Adzuna::API::Response::Location",
+    "display_name": "Pune, Maharashtra"
+   },
+   "company": {
+    "display_name": "BMW TechWorks",
+    "__CLASS__": "Adzuna::API::Response::Company"
+   },
+   "category": {
+    "tag": "it-jobs",
+    "label": "IT Jobs",
+    "__CLASS__": "Adzuna::API::Response::Category"
+   },
+   "adref": "eyJhbGciOiJIUzI1NiJ9.eyJzIjoiUkpfMlpMajI4UkdTQ2UwaG54T1kxQSIsImkiOiI2MDAxNDYzNTk3In0.IK1E0MxoN-Mw2R066kmfGHJhNzJ2K11ecU37hx8WRaE",
+   "redirect_url": "https://www.adzuna.in/details/6001463597?utm_medium=api&utm_source=8e0cdd52"
+  },
+  {
+   "redirect_url": "https://www.adzuna.in/details/5988289927?utm_medium=api&utm_source=8e0cdd52",
+   "company": {
+    "display_name": "BMW TechWorks",
+    "__CLASS__": "Adzuna::API::Response::Company"
+   },
+   "category": {
+    "__CLASS__": "Adzuna::API::Response::Category",
+    "label": "IT Jobs",
+    "tag": "it-jobs"
+   },
+   "adref": "eyJhbGciOiJIUzI1NiJ9.eyJzIjoiUkpfMlpMajI4UkdTQ2UwaG54T1kxQSIsImkiOiI1OTg4Mjg5OTI3In0.NlXBbBDU9CG8o3pi3RWM4je_BpvjqHB3b1vexBEiTSg",
+   "location": {
+    "__CLASS__": "Adzuna::API::Response::Location",
+    "area": [
+     "India",
+     "Maharashtra",
+     "Pune"
+    ],
+    "display_name": "Pune, Maharashtra"
+   },
+   "created": "2026-12-03T22:24:20Z",
+   "latitude": 18.5062,
+   "contract_time": "full_time",
+   "__CLASS__": "Adzuna::API::Response::Job",
+   "id": "5988289927",
+   "longitude": 73.84735,
+   "description": "Role overview: We are looking for an experienced Full Stack Developer with strong programming skills across frontend and backend technologies. The candidate should be comfortable implementing single-page applications, building backend services, working in distributed microservice environments, and participating in DevOps and test automation activities. Responsibilities: - Design and implement responsive single-page frontend applications and robust backend services. - Build and maintain microser\u2026",
+   "title": "Senior Full Stack Developer - CDM",
+   "salary_is_predicted": "0"
+  },
+  {
+   "__CLASS__": "Adzuna::API::Response::Job",
+   "longitude": 73.84735,
+   "id": "5979872476",
+   "contract_time": "full_time",
+   "description": "About Kaseya Kaseya is the leading provider of AI-powered IT management and cybersecurity software, serving Managed Service Providers (MSPs) and internal IT organizations worldwide. Our comprehensive platform helps organizations efficiently manage, secure, and automate their IT environments, driving operational efficiency and long-term business success. Backed by Insight Partners , a leading global software investor, Kaseya has experienced sustained double-digit growth and continues to expand i\u2026",
+   "title": "Staff Software Engineer",
+   "salary_is_predicted": "0",
+   "company": {
+    "__CLASS__": "Adzuna::API::Response::Company",
+    "display_name": "Kaseya"
+   },
+   "adref": "eyJhbGciOiJIUzI1NiJ9.eyJzIjoiUkpfMlpMajI4UkdTQ2UwaG54T1kxQSIsImkiOiI1OTc5ODcyNDc2In0.atSNmgWI7QH0vLckhcLiCgChQWS3JJy_boV_gC5l4BE",
+   "category": {
+    "tag": "it-jobs",
+    "__CLASS__": "Adzuna::API::Response::Category",
+    "label": "IT Jobs"
+   },
+   "redirect_url": "https://www.adzuna.in/details/5979872476?utm_medium=api&utm_source=8e0cdd52",
+   "created": "2026-11-26T22:31:08Z",
+   "latitude": 18.5062,
+   "location": {
+    "__CLASS__": "Adzuna::API::Response::Location",
+    "area": [
+     "India",
+     "Maharashtra",
+     "Pune"
+    ],
+    "display_name": "Pune, Maharashtra"
+   }
+  }
+ ],
+ "count": 3
+}
