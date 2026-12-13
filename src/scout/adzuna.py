@@ -168,6 +168,23 @@ class SearchResult:
     error: AdzunaError | None = None                   # set when a later page failed (partial data)
 
 
+def build_params(what: str, where: str, max_days_old: int = 30,
+                 what_exclude: str | None = None, distance: int | None = None) -> dict[str, Any]:
+    """The query params (minus credentials and page) for one search. Also the cache-key input."""
+    params: dict[str, Any] = {
+        "what": what.strip(),
+        "where": where.strip(),
+        "results_per_page": config.ADZUNA_PAGE_SIZE,
+        "max_days_old": int(max_days_old),
+        "sort_by": "date",
+    }
+    if distance is not None:
+        params["distance"] = int(distance)
+    if what_exclude:
+        params["what_exclude"] = what_exclude.strip()
+    return {k: v for k, v in params.items() if v != ""}
+
+
 def search(
     what: str,
     where: str,
@@ -187,19 +204,7 @@ def search(
 
     max_results = max(1, min(int(max_results), config.ADZUNA_MAX_RESULTS))
     n_pages = math.ceil(max_results / config.ADZUNA_PAGE_SIZE)
-
-    params: dict[str, Any] = {
-        "what": what.strip(),
-        "where": where.strip(),
-        "results_per_page": config.ADZUNA_PAGE_SIZE,
-        "max_days_old": int(max_days_old),
-        "sort_by": "date",
-    }
-    if distance is not None:
-        params["distance"] = int(distance)
-    if what_exclude:
-        params["what_exclude"] = what_exclude.strip()
-    params = {k: v for k, v in params.items() if v != ""}
+    params = build_params(what, where, max_days_old, what_exclude, distance)
 
     out = SearchResult()
     for page in range(1, n_pages + 1):
