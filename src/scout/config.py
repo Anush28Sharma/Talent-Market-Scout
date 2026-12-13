@@ -141,3 +141,42 @@ OUTLOOK_COMPETITIVE_EMPLOYERS = 20
 # 15 ads does not look like one big employer. 'consult' also catches IT consultancies: it is a flag, not a verdict.
 STAFFING_KEYWORDS = ("consult", "staffing", "recruit", "solutions pvt", "manpower", "placement", "headhunt")
 TOP_EMPLOYERS_SHOWN = 5
+
+# ---------------------------------------------------------------- skills (alias table + rapidfuzz, no LLM)
+# Lowercase alias -> canonical display name. Extend freely; unknown skills are kept as written.
+SKILL_ALIASES = {
+    "postgres": "PostgreSQL", "postgresql": "PostgreSQL", "psql": "PostgreSQL", "postgre sql": "PostgreSQL",
+    "js": "JavaScript", "javascript": "JavaScript", "ecmascript": "JavaScript",
+    "ts": "TypeScript", "typescript": "TypeScript",
+    "ms excel": "Excel", "microsoft excel": "Excel", "excel": "Excel", "advanced excel": "Excel",
+    "powerbi": "Power BI", "power bi": "Power BI", "microsoft power bi": "Power BI", "ms power bi": "Power BI",
+    "gcp": "Google Cloud", "google cloud platform": "Google Cloud", "google cloud": "Google Cloud",
+    "aws": "AWS", "amazon web services": "AWS",
+    "azure": "Azure", "microsoft azure": "Azure",
+    "sql server": "SQL Server", "mssql": "SQL Server", "ms sql": "SQL Server", "microsoft sql server": "SQL Server",
+    "mysql": "MySQL", "my sql": "MySQL",
+    "python": "Python", "python3": "Python", "py": "Python",
+    "node": "Node.js", "nodejs": "Node.js", "node.js": "Node.js",
+    "react": "React", "reactjs": "React", "react.js": "React",
+    "k8s": "Kubernetes", "kubernetes": "Kubernetes",
+    "ml": "Machine Learning", "machine learning": "Machine Learning",
+    "nlp": "NLP", "natural language processing": "NLP",
+    "gsheets": "Google Sheets", "google sheets": "Google Sheets",
+    "tableau": "Tableau", "looker": "Looker", "looker studio": "Looker Studio", "data studio": "Looker Studio",
+    "pyspark": "Apache Spark", "spark": "Apache Spark", "apache spark": "Apache Spark",
+    "bigquery": "BigQuery", "big query": "BigQuery", "snowflake": "Snowflake", "dbt": "dbt",
+    "golang": "Go", "go lang": "Go", "ci/cd": "CI/CD", "cicd": "CI/CD",
+    "rest api": "REST APIs", "rest apis": "REST APIs", "restful api": "REST APIs", "restful apis": "REST APIs",
+    "sql": "SQL", "etl": "ETL", "vba": "VBA", "sas": "SAS",
+}
+SKILL_MIN_FUZZY_LEN = 5          # shorter names are only merged by the alias table (too easy to mismatch)
+MAX_SKILLS_PER_POSTING = 15
+MAX_SKILL_NAME_LEN = 40
+TOP_SKILL_FACTS = 8              # skills that become facts the brief can cite
+MAX_LEAD_SKILLS = 6
+
+# ---------------------------------------------------------------- brief writing + validation
+BRIEF_PRIMARY_ATTEMPTS = 2       # tries on the main model, errors fed back each time
+BRIEF_FALLBACK_ATTEMPTS = 1      # then one try on the next model in the chain, then the template
+SUMMARY_MIN_SENTENCES = 2
+SUMMARY_MAX_SENTENCES = 3

@@ -1,7 +1,6 @@
 """Analysis nodes. compute_stats turns postings into numbers and facts; decide_outlook rates demand.
 
 All arithmetic is in processing/ (pure, unit-tested). These nodes only gather inputs and store results.
-TODO Day 2 (later): extract_batch with Send, merge_skills (alias table + rapidfuzz), skill facts.
 """
 from datetime import datetime, timezone
 
@@ -36,7 +35,7 @@ def compute_stats(state):
         postings, extractions, pay,
         n_fetched=state.get("n_fetched", 0), n_deduped=state.get("n_deduped", 0),
         market_count=state.get("market_count"), now=now)
-    facts, _ = build_facts(stats, analysed, pay, now)
+    facts, _ = build_facts(stats, analysed, pay, now, state.get("skill_counts"))
     return {"stats": stats, "facts": facts, "assumptions": notes}
 
 

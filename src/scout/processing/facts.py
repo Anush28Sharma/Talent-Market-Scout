@@ -7,7 +7,7 @@ a confidence tag. Pure Python; the clock is a parameter.
 from datetime import datetime
 
 from scout import config
-from scout.processing.confidence import confidence, employer_consistent, pay_consistent
+from scout.processing.confidence import confidence, employer_consistent, pay_consistent, skill_consistent
 from scout.processing.dedupe import norm_company
 from scout.processing.salary import PaySummary
 from scout.processing.stats import is_staffing, parse_created
@@ -31,6 +31,10 @@ def format_money(amount: float, currency: str) -> str:
         return f"{symbol}{round(amount):,}"
     symbol = config.CURRENCY_SYMBOLS.get(currency)
     return f"{symbol}{round(amount):,}" if symbol else f"{currency} {round(amount):,}"
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
 def format_pct(share: float) -> str:
@@ -62,7 +66,8 @@ class _Registry:
         self.ids[label] = fact.id
 
 
-def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, now: datetime) -> tuple[list[Fact], dict[str, str]]:
+def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, now: datetime,
+                skill_counts: dict[str, list[str]] | None = None) -> tuple[list[Fact], dict[str, str]]:
     """Returns (facts in a stable order, label -> fact id). Facts for things that cannot be
     computed (no postings, no pay, no dates) are simply not created: the brief can't cite them."""
     r = _Registry()
@@ -79,7 +84,7 @@ def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, no
     if stats.top_employers:
         top = stats.top_employers[0]
         top_ids = [p.id for p in analysed if norm_company(p.company) == top.name]
-        r.add("top_employer", top.name, f"{top.name.title()} ({top.count} postings)", n,
+        r.add("top_employer", top.name, f"{top.name.title()} ({plural(top.count, 'posting')})", n,
               confidence(n, employer_consistent(top.count)), top_ids)
         in_top5 = {e.name for e in stats.top_employers}
         r.add("top5_employer_share", stats.top5_concentration, format_pct(stats.top5_concentration), n,
@@ -126,6 +131,11 @@ def build_facts(stats: MarketStats, analysed: list[Posting], pay: PaySummary, no
     elif stats.pay_n >= 1:   # fewer than 4: range only, always Low
         r.add("pay_min_annual", stats.pay_min, format_money(stats.pay_min, cur), stats.pay_n, "Low", pay.used_ids)
         r.add("pay_max_annual", stats.pay_max, format_money(stats.pay_max, cur), stats.pay_n, "Low", pay.used_ids)
+
+    # skills: the most requested, as a share of analysed postings (a skill counts once per posting)
+    for name, posting_ids in list((skill_counts or {}).items())[: config.TOP_SKILL_FACTS]:
+        share = len(posting_ids) / n
+        r.add(f"skill:{name}", share, format_pct(share), n, confidence(n, skill_consistent(share)), posting_ids)
 
     # mix (only when LLM extractions provided it)
     if stats.senior_share is not None:

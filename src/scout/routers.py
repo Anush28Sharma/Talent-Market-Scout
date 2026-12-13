@@ -2,6 +2,7 @@
 from typing import Literal
 
 from langchain_core.messages import AIMessage
+from langgraph.types import Send
 
 from scout import config
 
@@ -34,10 +35,23 @@ def route_after_tools(state) -> Literal["search_agent", "collect"]:
     return "search_agent"
 
 
-def route_after_collect(state) -> Literal["broaden", "compute_stats"]:
-    n = len(state.get("postings", []))
-    if n < config.MIN_RELEVANT_POSTINGS and state.get("search_round", 0) < config.MAX_BROADEN_RETRIES:
+def chunked(items: list, size: int) -> list[list]:
+    return [items[i:i + size] for i in range(0, len(items), size)]
+
+
+def route_after_collect(state) -> "Literal['broaden', 'compute_stats'] | list[Send]":
+    """Too few postings -> broaden (while retries remain). None at all -> straight to stats (a Send
+    with an empty list would stall the graph). Otherwise fan out one extract_batch per BATCH_SIZE postings."""
+    postings = state.get("postings", [])
+    if len(postings) < config.MIN_RELEVANT_POSTINGS and state.get("search_round", 0) < config.MAX_BROADEN_RETRIES:
         return "broaden"
-    # TODO Day 2: with n > 0 return [Send("extract_batch", {...}) for each chunk of config.BATCH_SIZE].
-    # n == 0 must go straight to compute_stats (a Send with an empty list would stall the graph).
-    return "compute_stats"
+    if not postings:
+        return "compute_stats"
+    role = state["request"].role
+    return [Send("extract_batch", {"batch": batch, "role": role}) for batch in chunked(postings, config.BATCH_SIZE)]
+
+
+def route_after_validate(state) -> Literal["write_brief", "render"]:
+    """validate_brief sets `brief` once it has a valid one (the model's draft, or the template after
+    the attempts ran out). Without it, the draft was rejected and write_brief tries again."""
+    return "render" if state.get("brief") is not None else "write_brief"

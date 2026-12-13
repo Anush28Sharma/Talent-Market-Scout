@@ -12,6 +12,7 @@ from langgraph.graph.message import add_messages
 
 from scout.schemas import (
     QA,
+    BriefDraft,
     ClarityAssessment,
     Fact,
     MarketBrief,
@@ -62,7 +63,8 @@ class AgentState(TypedDict, total=False):
     llm_models: dict                    # node -> model(s) that answered; copied into RunNotes.models
 
     # Output
-    brief_attempts: int
+    brief_draft: BriefDraft | None      # the LLM's latest draft (words and {F#} placeholders only)
+    brief_attempts: int                 # LLM attempts at the draft so far
     validation_errors: list[str]
     brief: MarketBrief
     brief_json: dict
