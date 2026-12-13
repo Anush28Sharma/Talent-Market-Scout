@@ -66,12 +66,9 @@ def _maybe_enable_cache() -> None:
     _cache_enabled = True
 
 
-def structured(schema: type[T], *, tier: Tier = "main", attempts: int = 2, on_answer=None):
-    """Runnable returning a validated `schema` object, built from the tier's fallback chain.
-
-    `on_answer(model_name)` is called with the name of the model that produced the result.
-    Nodes call this as `llm.structured(...)` (module attribute) so tests can swap it for a fake.
-    """
+def _chain(make, tier: Tier, on_answer):
+    """Fallback chain over the tier's models. `make(chat_model)` wraps one model (structured output
+    or bound tools). Any error moves to the next model; `on_answer(name)` fires for the winner."""
     _maybe_enable_cache()
     names = available_models(tier)
     if not names:
@@ -80,10 +77,6 @@ def structured(schema: type[T], *, tier: Tier = "main", attempts: int = 2, on_an
     opts = {"timeout": config.LLM_TIMEOUT_SECONDS, "max_retries": 0}
 
     def build(name: str):
-        model = init_chat_model(name, **opts).with_structured_output(schema)
-        # Only malformed output is retried on the same model. 429s, timeouts and 5xx fall through.
-        model = model.with_retry(
-            retry_if_exception_type=(ValidationError, OutputParserException), stop_after_attempt=attempts)
         short = name.split(":", 1)[1]
 
         def record(result):
@@ -91,19 +84,36 @@ def structured(schema: type[T], *, tier: Tier = "main", attempts: int = 2, on_an
                 on_answer(short)
             return result
 
-        return model | RunnableLambda(record)
+        return make(init_chat_model(name, **opts)) | RunnableLambda(record)
 
     chains = [build(n) for n in names]
     return chains[0].with_fallbacks(chains[1:]) if len(chains) > 1 else chains[0]
 
 
-def run(schema: type[T], messages, *, node: str, tier: Tier = "main") -> T:
-    """Invoke `structured(schema)` once, timing it and recording which model answered."""
+def structured(schema: type[T], *, tier: Tier = "main", attempts: int = 2, on_answer=None):
+    """Runnable returning a validated `schema` object, built from the tier's fallback chain.
+
+    Only malformed output is retried on the same model; 429s, timeouts and 5xx fall through.
+    Nodes call this as `llm.structured(...)` (module attribute) so tests can swap it for a fake.
+    """
+    def make(model):
+        return model.with_structured_output(schema).with_retry(
+            retry_if_exception_type=(ValidationError, OutputParserException), stop_after_attempt=attempts)
+
+    return _chain(make, tier, on_answer)
+
+
+def agent(tools: list, *, tier: Tier = "main", on_answer=None):
+    """Runnable returning an AIMessage (maybe with tool_calls) from the tier's fallback chain."""
+    return _chain(lambda model: model.bind_tools(tools), tier, on_answer)
+
+
+def _timed(build, messages, node: str, tier: Tier):
     answered: list[str] = []
     start = time.perf_counter()
     ok = False
     try:
-        result = structured(schema, tier=tier, on_answer=answered.append).invoke(messages)
+        result = build(answered.append).invoke(messages)
         ok = True
         return result
     finally:
@@ -111,6 +121,17 @@ def run(schema: type[T], messages, *, node: str, tier: Tier = "main") -> T:
         model = answered[-1] if answered else None
         CALLS.append(CallTiming(node, tier, seconds, ok, model))
         log.info("llm call node=%s model=%s %.1fs %s", node, model, seconds, "ok" if ok else "FAILED")
+
+
+def run(schema: type[T], messages, *, node: str, tier: Tier = "main") -> T:
+    """Invoke `structured(schema)` once, timing it and recording which model answered.
+    `structured` is looked up at call time, so tests can patch it."""
+    return _timed(lambda cb: structured(schema, tier=tier, on_answer=cb), messages, node, tier)
+
+
+def run_agent(tools: list, messages, *, node: str, tier: Tier = "main"):
+    """Invoke the tool-calling chain once (timed). `agent` is looked up at call time (patchable)."""
+    return _timed(lambda cb: agent(tools, tier=tier, on_answer=cb), messages, node, tier)
 
 
 def models_summary() -> dict[str, str]:

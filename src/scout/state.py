@@ -28,6 +28,7 @@ from scout.schemas import (
 class AgentState(TypedDict, total=False):
     # Input
     raw_request: str                    # what the user typed
+    auto_approve: bool                  # skip the plan-review pause (CLI --auto-approve)
     user_id: str                        # Store namespace key
     prefs: dict                         # loaded from Store (currency, pay_period)
 
@@ -46,7 +47,9 @@ class AgentState(TypedDict, total=False):
     tool_calls_this_round: int          # quota guard
     searches_run: Annotated[list[SearchRecord], operator.add]
     market_count: int | None            # Adzuna's total 'count' for the primary query (demand signal)
-    postings: list[Posting]             # deduped, normalised, title-relevant (overwritten by each collect)
+    postings: list[Posting]             # deduped, title-relevant (overwritten by each collect)
+    n_fetched: int                      # raw postings across all searches (before dedupe)
+    n_deduped: int                      # after dedupe, before the relevance filter
     api_errors: Annotated[list[str], operator.add]
 
     # Analysis
