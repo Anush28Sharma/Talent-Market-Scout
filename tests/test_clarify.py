@@ -1,5 +1,4 @@
 import inspect
-from collections import defaultdict
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
@@ -13,39 +12,19 @@ from scout.nodes.clarify import is_vague, normalise_answers, rule_issues
 from scout.nodes.intake import intake
 from scout.nodes.memory import load_prefs, save_prefs
 from scout.routers import route_after_clarity
-from scout.schemas import QA, ClarityAssessment, DefaultChoice, ParsedRequest
+from scout.schemas import QA, ClarityAssessment, DefaultChoice, ParsedRequest, SearchPlan
 
 
-class FakeLLM:
-    """Replaces llm.structured. Scripted responses per schema; the last one repeats."""
-
-    def __init__(self):
-        self.scripts = {}
-        self.calls = defaultdict(list)  # schema -> [messages]
-
-    def script(self, schema, *responses):
-        self.scripts[schema] = list(responses)
-
-    def __call__(self, schema, **_):
-        fake = self
-
-        class Runnable:
-            def invoke(self, messages):
-                fake.calls[schema].append(messages)
-                queue = fake.scripts[schema]
-                item = queue.pop(0) if len(queue) > 1 else queue[0]
-                if isinstance(item, Exception):
-                    raise item
-                return item
-
-        return Runnable()
+@pytest.fixture(autouse=True)
+def downstream(fake, offline_adzuna):
+    """The graph now continues past clarify. Give the later nodes harmless defaults: a plan, an
+    agent that never calls a tool, and an empty offline cache (searches fail soft)."""
+    fake.script(SearchPlan, SearchPlan(title_variants=["Engineer"], location="Austin", country_code="us"))
 
 
-@pytest.fixture
-def fake(monkeypatch):
-    f = FakeLLM()
-    monkeypatch.setattr(llm, "structured", f)
-    return f
+def run(graph, text, **kw):
+    """cli.run with the plan-review pause skipped, so these tests only exercise the clarify loop."""
+    return cli.run(graph, text, auto_approve=True, **kw)
 
 
 def never_ask(_):
@@ -142,9 +121,10 @@ def test_clear_request_runs_without_a_pause(fake):
     fake.script(ParsedRequest, ParsedRequest(role="Data Analyst", location="Bangalore", country_code="in"))
     fake.script(ClarityAssessment, ClarityAssessment(is_clear=True))
     nodes = []
-    state = cli.run(build_graph(), "Data Analyst, Bangalore", ask=never_ask, out=nodes.append)
-    assert [n for n in nodes if n.startswith("[node]")] == [
-        "[node] load_prefs", "[node] intake", "[node] assess_clarity", "[node] done_clarify"]
+    state = run(build_graph(), "Data Analyst, Bangalore", ask=never_ask, out=nodes.append)
+    seen = [n for n in nodes if n.startswith("[node]")]
+    assert seen[:4] == ["[node] load_prefs", "[node] intake", "[node] assess_clarity", "[node] plan_search"]
+    assert "[node] ask_user" not in seen and seen[-1] == "[node] write_brief"
     assert state["request"].role == "Data Analyst" and state.get("clarify_rounds", 0) == 0
 
 
@@ -154,7 +134,7 @@ def test_pause_and_resume_on_the_same_thread(fake):
     graph = build_graph()
     cfg = {"configurable": {"thread_id": "t1"}}
 
-    first = graph.invoke({"raw_request": "Engineer, Texas", "user_id": "u"}, cfg)
+    first = graph.invoke({"raw_request": "Engineer, Texas", "user_id": "u", "auto_approve": True}, cfg)
     payload = first["__interrupt__"][0].value
     assert payload == {"type": "clarify", "questions": ASK.questions}
     assert graph.get_state(cfg).next == ("ask_user",)
@@ -177,7 +157,7 @@ def test_a_different_thread_does_not_resume_the_paused_one(fake):
     fake.script(ParsedRequest, ENGINEER_TEXAS)
     fake.script(ClarityAssessment, ASK)
     graph = build_graph()
-    graph.invoke({"raw_request": "Engineer, Texas"}, {"configurable": {"thread_id": "a"}})
+    graph.invoke({"raw_request": "Engineer, Texas", "auto_approve": True}, {"configurable": {"thread_id": "a"}})
     assert graph.get_state({"configurable": {"thread_id": "a"}}).next == ("ask_user",)
     assert graph.get_state({"configurable": {"thread_id": "b"}}).next == ()
 
@@ -194,7 +174,7 @@ def test_vague_answers_ask_again_then_apply_defaults(fake):
         pauses.append(prompt)
         return "idk"
 
-    state = cli.run(build_graph(), "Engineer, Texas", ask=ask, out=prompts_seen.append)
+    state = run(build_graph(), "Engineer, Texas", ask=ask, out=prompts_seen.append)
 
     assert len(pauses) == 2                       # asked twice, never a third time
     assert state["clarify_rounds"] == 2
@@ -210,7 +190,7 @@ def test_a_location_default_replaces_the_search_all_of_region_note(fake):
     with_loc = ClarityAssessment(is_clear=False, questions=["Which city?"], default_if_unanswered=[
         DefaultChoice(field="role", value="Software Engineer"), DefaultChoice(field="location", value="Austin, TX")])
     fake.script(ClarityAssessment, with_loc)
-    state = cli.run(build_graph(), "Engineer, Texas", ask=lambda _: "idk", out=lambda *_: None)
+    state = run(build_graph(), "Engineer, Texas", ask=lambda _: "idk", out=lambda *_: None)
     assert state["request"].location == "Austin, TX"
     assert not any("covers all of" in a for a in state["assumptions"])  # would contradict the default
 
@@ -222,7 +202,7 @@ def test_only_non_vague_answers_reach_the_merge(fake):
                 ParsedRequest(role="Mechanical Engineer", location="Texas", country_code="us"),   # intake
                 ParsedRequest(role="Mechanical Engineer", location="Austin", country_code="us"))  # merge
     answers = iter(["idk", "Austin"])
-    cli.run(build_graph(), "Engineer, Texas", ask=lambda _: next(answers), out=lambda *_: None)
+    run(build_graph(), "Engineer, Texas", ask=lambda _: next(answers), out=lambda *_: None)
     merge_prompt = fake.calls[ParsedRequest][1][1][1]  # 2nd call, human message text
     assert "Which city?" in merge_prompt and "Which role?" not in merge_prompt
 
@@ -231,7 +211,7 @@ def test_unsupported_country_skips_llm_judgement_and_logs_assumption(fake):
     fake.script(ParsedRequest, ParsedRequest(role="Nurse", location="Dubai", country_code="ae"))
     fake.script(ClarityAssessment, ClarityAssessment(is_clear=True))  # must not be consulted
     questions = []
-    state = cli.run(build_graph(), "Nurse, Dubai", ask=lambda _: "idk", out=questions.append)
+    state = run(build_graph(), "Nurse, Dubai", ask=lambda _: "idk", out=questions.append)
     assert fake.calls[ClarityAssessment] == []
     assert any("supported market" in q for q in questions)
     assert any("not supported by Adzuna" in a for a in state["assumptions"])
@@ -241,7 +221,7 @@ def test_llm_outage_degrades_to_rules_instead_of_crashing(fake):
     boom = RuntimeError("down")
     fake.script(ParsedRequest, boom)
     fake.script(ClarityAssessment, boom)
-    state = cli.run(build_graph(), "Engineer, Texas", ask=lambda _: "idk", out=lambda *_: None)
+    state = run(build_graph(), "Engineer, Texas", ask=lambda _: "idk", out=lambda *_: None)
     assert state["request"].role == "Software Engineer"  # rule default after two vague rounds
     assert any("LLM failed at intake" in a for a in state["assumptions"])
 
@@ -294,7 +274,7 @@ def test_graph_uses_the_store_for_prefs(fake):
     store.put(("users", "u1"), "prefs", {"currency": "USD"})
     fake.script(ParsedRequest, ParsedRequest(role="Data Analyst", location="Pune", country_code="in"))
     fake.script(ClarityAssessment, ClarityAssessment(is_clear=True))
-    state = cli.run(build_graph(InMemorySaver(), store), "Data Analyst, Pune", user_id="u1",
+    state = run(build_graph(InMemorySaver(), store), "Data Analyst, Pune", user_id="u1",
                     ask=never_ask, out=lambda *_: None)
     assert state["request"].currency == "USD"
 
@@ -323,5 +303,5 @@ def test_nodes_use_the_cheap_tier(monkeypatch):
 def test_llm_failure_is_noted_even_when_the_rules_find_the_request_clear(fake):
     fake.script(ParsedRequest, ParsedRequest(role="Data Analyst", location="Pune", country_code="in"))
     fake.script(ClarityAssessment, RuntimeError("all models failed"))
-    state = cli.run(build_graph(), "Data Analyst, Pune", ask=never_ask, out=lambda *_: None)
+    state = run(build_graph(), "Data Analyst, Pune", ask=never_ask, out=lambda *_: None)
     assert any("LLM failed at assess_clarity" in a and "all models failed" in a for a in state["assumptions"])
