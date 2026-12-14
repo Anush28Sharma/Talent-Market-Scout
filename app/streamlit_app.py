@@ -69,7 +69,7 @@ with st.sidebar:
             st.markdown(ui.notice("Live mode needs: " + ", ".join(missing) + ". Add them to .env."), unsafe_allow_html=True)
         else:
             st.caption("Keys found. Live runs use free-tier quota: roughly 1 search plan, a few Adzuna calls, "
-                       "1 extraction call per 50 postings and 1 brief call.")
+                       f"1 extraction call per {config.BATCH_SIZE} postings and 1 brief call.")
         st.caption("Models, in fallback order: " + " → ".join(m.split(":")[1] for m in config.MODEL_CHAIN))
     st.divider()
     st.markdown("**How it works**")
