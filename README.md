@@ -56,7 +56,7 @@ You need **Python 3.12 or newer**.
 **Windows (PowerShell)**
 
 ```powershell
-git clone <this repo>; cd talent-market-scout
+git clone https://github.com/Anush28Sharma/Talent-Market-Scout.git; cd Talent-Market-Scout
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
@@ -66,7 +66,7 @@ copy .env.example .env
 **macOS / Linux**
 
 ```bash
-git clone <this repo> && cd talent-market-scout
+git clone https://github.com/Anush28Sharma/Talent-Market-Scout.git && cd Talent-Market-Scout
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
