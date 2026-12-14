@@ -24,11 +24,15 @@ def conf_chip(conf: str | None) -> str:
     return f'<span class="chip {e(conf.lower())}"><span class="dot"></span>{e(conf)} confidence</span>'
 
 
-def hero(mode_label: str, live: bool) -> str:
-    return (
-        '<div class="hero">'
+def hero(mode_label: str, live: bool, compact: bool = False) -> str:
+    """compact: brand row only, so a run and its brief start near the top of the page."""
+    brand = (
         f'<div class="brand">{LOGO}<span>Talent Market Scout</span>'
-        f'<span class="chip {"live" if live else "demo"} mode">{e(mode_label)}</span></div>'
+        f'<span class="chip {"live" if live else "demo"} mode">{e(mode_label)}</span></div>')
+    if compact:
+        return f'<div class="hero">{brand}</div>'
+    return (
+        f'<div class="hero">{brand}'
         '<h1>Know the hiring market <span class="grad">before you hire.</span></h1>'
         '<p>Describe a role and a place. An agent searches live job postings, asks only what it must, and returns an '
         'evidence-backed brief: demand, pay, in-demand skills and a hiring outlook. Every number is computed from the '
@@ -79,10 +83,14 @@ def kpis(cards: list[dict]) -> str:
 _OUTLOOK = {"Favourable": "o-fav", "Competitive": "o-comp", "Hard to fill": "o-hard"}
 
 
-def outlook_card(rating: str, confidence: str, reason: str) -> str:
+def outlook_card(rating: str, confidence: str, reason: str, no_data: bool = False) -> str:
+    """no_data: nothing was analysed, so the default rating must not look like a finding."""
+    style, headline = ("o-none", "Not enough data") if no_data else (_OUTLOOK.get(rating, ""), rating)
+    if no_data:
+        reason = f"{reason} The saved brief records the default rating, {rating}."
     return (
-        f'<div class="outlook {_OUTLOOK.get(rating, "")}"><div style="flex:1">'
-        f'<div class="eyebrow">Hiring outlook</div><div class="big">{e(rating)}</div>'
+        f'<div class="outlook {style}"><div style="flex:1">'
+        f'<div class="eyebrow">Hiring outlook</div><div class="big">{e(headline)}</div>'
         f'<div class="why">{e(reason)}</div>'
         f'<div class="chips">{conf_chip(confidence)}{chip("Demand-side proxy", "")}</div>'
         '<div class="note" style="margin-top:.55rem">Based on posting demand only. The data has no candidate supply '

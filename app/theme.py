@@ -92,7 +92,7 @@ a{color:var(--a2);}
 .outlook .big{font-size:1.5rem;font-weight:800;color:var(--oc,var(--a1));letter-spacing:-.02em;}
 .outlook .why{color:var(--txt);margin:.35rem 0 .5rem;line-height:1.55;}
 .outlook .note{color:var(--dim);font-size:.8rem;}
-.o-fav{--oc:var(--ok);} .o-comp{--oc:var(--warn);} .o-hard{--oc:var(--bad);}
+.o-fav{--oc:var(--ok);} .o-comp{--oc:var(--warn);} .o-hard{--oc:var(--bad);} .o-none{--oc:var(--mut);}
 
 /* ---------- insights ---------- */
 .insight{display:flex;gap:.9rem;padding:.85rem 0;border-bottom:1px solid var(--line);}

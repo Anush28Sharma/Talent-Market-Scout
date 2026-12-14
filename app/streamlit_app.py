@@ -82,7 +82,8 @@ with st.sidebar:
 
 # ---------------------------------------------------------------- hero + input
 
-st.markdown(ui.hero("Demo mode" if is_demo else "Live", live=not is_demo), unsafe_allow_html=True)
+busy = ss.phase != "idle" or ss.pending is not None
+st.markdown(ui.hero("Demo mode" if is_demo else "Live", live=not is_demo, compact=busy), unsafe_allow_html=True)
 if is_demo:
     st.markdown(ui.demo_banner(), unsafe_allow_html=True)
 
@@ -97,11 +98,12 @@ with st.form("request", border=False):
                                    label_visibility="collapsed")
     submitted = right.form_submit_button("Analyse →", type="primary", width="stretch")
 
-examples = demo.EXAMPLES if is_demo else LIVE_EXAMPLES
-cols = st.columns([0.55] + [1] * len(examples))
-cols[0].markdown('<div style="color:var(--mut);padding-top:.5rem;font-size:.9rem">Try</div>', unsafe_allow_html=True)
-for col, example in zip(cols[1:], examples):
-    col.button(example, key=f"ex_{example}", on_click=use_example, args=(example,), width="stretch")
+if not busy:
+    examples = demo.EXAMPLES if is_demo else LIVE_EXAMPLES
+    cols = st.columns([0.55] + [1] * len(examples))
+    cols[0].markdown('<div style="color:var(--mut);padding-top:.5rem;font-size:.9rem">Try</div>', unsafe_allow_html=True)
+    for col, example in zip(cols[1:], examples):
+        col.button(example, key=f"ex_{example}", on_click=use_example, args=(example,), width="stretch")
 
 if submitted:
     text = request_text.strip()
@@ -248,7 +250,7 @@ def results(state):
         st.markdown(ui.kpis(kpi_cards(state)), unsafe_allow_html=True)
         st.markdown("<div style='height:.8rem'></div>", unsafe_allow_html=True)
         o = brief.hiring_outlook
-        st.markdown(ui.outlook_card(o.rating, o.confidence, o.reason), unsafe_allow_html=True)
+        st.markdown(ui.outlook_card(o.rating, o.confidence, o.reason, no_data=stats.n_analysed == 0), unsafe_allow_html=True)
         st.markdown(ui.section("Insights", "Each sentence cites the facts behind it; confidence reflects sample size and consistency."),
                     unsafe_allow_html=True)
         left, right = st.columns([3, 2], gap="large")

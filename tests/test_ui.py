@@ -262,7 +262,7 @@ def test_a_full_demo_run_pauses_for_plan_review_then_shows_results(app):
     click(app, "Approve")
     assert app.session_state.phase == "done"
     page = html(app)
-    assert "Know the hiring market" in page and page.count('class="stepper"') == 1
+    assert page.count('class="stepper"') == 1
     assert "Hiring outlook" in page and "16" in page and "201" in page and "Favourable" in page
     assert len(app.tabs) == 5 and not app.exception
     assert MarketBrief.model_validate(app.session_state.result["brief_json"]).role == "Data Analyst"
@@ -351,3 +351,20 @@ def test_theme_keeps_the_button_that_reopens_the_sidebar():
     theme = (Path(__file__).resolve().parents[1] / "app" / "theme.py").read_text(encoding="utf-8")
     hidden = [ln for ln in theme.splitlines() if "visibility:hidden" in ln or "display:none" in ln]
     assert not any('"stToolbar"' in ln or "stExpandSidebarButton" in ln for ln in hidden)
+
+
+def test_outlook_card_with_no_postings_is_grey_and_says_not_enough_data():
+    card = ui.outlook_card("Favourable", "Low", "r", no_data=True)
+    assert "Not enough data" in card and "o-none" in card and "o-fav" not in card
+    assert "default rating, Favourable" in card          # the saved brief still carries one of the three ratings
+
+
+def test_headline_and_examples_hide_during_a_run_and_return_afterwards(app):
+    submit(app, "Data Analyst, Bangalore")
+    assert "Know the hiring market" not in html(app)
+    assert not any(b.label in demo.EXAMPLES for b in app.button)
+    click(app, "Approve")
+    assert "Know the hiring market" not in html(app) and "Talent Market Scout" in html(app)
+    click(app, "New analysis")
+    assert "Know the hiring market" in html(app)
+    assert all(example in [b.label for b in app.button] for example in demo.EXAMPLES)
