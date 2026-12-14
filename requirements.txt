@@ -1,0 +1,2 @@
+# Used by Streamlit Community Cloud. Editable, so the app finds its demo data in tests/fixtures.
+-e .
