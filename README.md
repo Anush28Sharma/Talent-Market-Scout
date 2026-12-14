@@ -8,6 +8,8 @@ Markdown. Every number in the brief is computed in Python from the postings and 
 Built with LangGraph (a `StateGraph`), LangChain chat models and structured output, Pydantic v2, and Streamlit.
 It runs entirely on free tiers (Gemini, Groq, Adzuna).
 
+**Live app:** https://talent-market-scout-12.streamlit.app/ (Demo mode works without keys; Live mode needs your own, locally).
+
 > **Demo mode is not live data.** The Streamlit app opens in *Demo mode*: it runs the real pipeline on **recorded
 > Adzuna postings** with a **scripted stand-in for the language model**. It needs no keys and uses no quota, and it
 > only knows four sample requests. Switch to *Live* in the sidebar (or use the CLI) for fresh postings and real model output.
