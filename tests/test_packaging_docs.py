@@ -125,12 +125,12 @@ def test_readme_images_and_links_exist():
         assert (ROOT / target).is_file(), target
 
 
-def test_the_writeup_fits_one_page_and_keeps_placeholders_for_the_final_numbers():
+def test_the_writeup_fits_one_page_and_has_its_final_numbers():
     words = len(re.sub(r"[#*`|-]", " ", WRITEUP).split())
     assert words <= 500, words
     for h in ("## Architecture", "## Human in the loop", "## Failure modes", "## What's next"):
         assert h in WRITEUP
-    assert set(re.findall(r"\{\{(\w+)\}\}", WRITEUP)) == {"N_SAMPLE_RUNS", "N_POSTINGS", "MEDIAN_PAY", "CALLS_PER_RUN", "RUNTIME_S", "SKILLS_COVERAGE"}
+    assert "{{" not in WRITEUP, "an unfilled placeholder is left"
     for honest in ("Relevance override", "Removed signal", "Trade-off"):
         assert honest in WRITEUP
 
