@@ -17,7 +17,8 @@ html, body, .stApp, [class*="css"]{font-family:'Inter',system-ui,-apple-system,'
   color:var(--txt);
 }
 header[data-testid="stHeader"]{background:transparent;}
-#MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"]{visibility:hidden;height:0;}
+/* not the whole stToolbar: it holds the button that reopens a closed sidebar */
+#MainMenu, footer, [data-testid="stToolbarActions"], [data-testid="stAppDeployButton"], [data-testid="stDecoration"]{visibility:hidden;height:0;}
 .block-container{max-width:1140px;padding-top:2rem;padding-bottom:5rem;}
 h1,h2,h3,h4{letter-spacing:-.02em;}
 a{color:var(--a2);}

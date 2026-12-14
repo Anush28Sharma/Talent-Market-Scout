@@ -345,3 +345,9 @@ def test_a_market_not_covered_run_shows_an_explicit_explanation_not_empty_tabs(a
     page = html(app)
     assert "Market not covered" in page and "the United Arab Emirates is not covered" in page and "India (in)" in page
     assert len(app.tabs) == 0                                       # no empty Overview / Pay / Skills tabs for a market with no data
+
+
+def test_theme_keeps_the_button_that_reopens_the_sidebar():
+    theme = (Path(__file__).resolve().parents[1] / "app" / "theme.py").read_text(encoding="utf-8")
+    hidden = [ln for ln in theme.splitlines() if "visibility:hidden" in ln or "display:none" in ln]
+    assert not any('"stToolbar"' in ln or "stExpandSidebarButton" in ln for ln in hidden)
